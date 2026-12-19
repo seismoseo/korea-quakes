@@ -2,14 +2,23 @@
 
 Live map: https://seismoseo.github.io/korea-quakes/
 
-Every earthquake in the Korea Meteorological Administration's list (NECIS), re-picked and re-located from the raw
-waveforms with [PocketQuake](https://github.com/seismoseo/PocketQuake): PhaseNet+ picks, HYPOINVERSE in the 1-D
-kim1983 crustal model, KMA's KS stations within 100 km. Each event comes with its stations, picks, residuals and a
-95 % uncertainty (ellipse and depth interval from HYPOINVERSE's covariance), next to KMA's location. The list is
-checked every hour; an event appears once NECIS has published its waveform files.
+Every earthquake in the Korea Meteorological Administration's list (NECIS) since 2010, re-picked and re-located from
+the raw waveforms with [PocketQuake](https://github.com/seismoseo/PocketQuake): PhaseNet+ picks, HYPOINVERSE in the 1-D
+kim1983 crustal model (Kim & Kim, 1983), stations within 100 km. Each event comes with its stations, picks, residuals
+and a 95 % uncertainty (ellipse and depth interval from HYPOINVERSE's covariance), next to KMA's location, and, where the
+records allow, ML (Sheen et al., 2018) and spectral Mw computed with the code of the
+[Korean Mw-ML study](https://github.com/seismoseo/korean_mw_ml), shown at its quality grades A and B.
 
-Data: [`data/events.json`](data/events.json) (everything, including each phase's residual) and
-[`data/events.csv`](data/events.csv) (one row per event). Times in UTC; KMA's region names as KMA gives them.
+Two location runs with the same programs: a batch for 2010 to mid-December 2026 (the lab's continuous archive, KS and
+KG stations, pick weights by distance) and the live service from 2026-12-16 (NECIS event files, KS stations, pick
+weights by probability), which reads KMA's list every hour.
 
-Limits: automatic picks without analyst review; KS stations only; one 1-D velocity model; the uncertainties are
-those of the picks in that model, not of the model itself; magnitudes are KMA's.
+Data: `data/catalog/index.json` (years, sources), `data/catalog/YYYY.json` (one compact row per event; field names in
+the file), `data/csv/YYYY.csv` (the same rows as CSV), `data/events/YYYY/<id>.json` (each event's fit, uncertainties,
+magnitudes and every phase with its residual and weight). Times in UTC; KMA's region names as KMA gives them.
+
+The map's filters (period, magnitude type and range, depth range) are kept in the address, so a filtered view can be
+shared as a link, e.g. `#period=all&mmin=4`.
+
+Limits: automatic picks without analyst review; one 1-D velocity model; the uncertainties are those of the picks in
+that model, not of the model itself.
