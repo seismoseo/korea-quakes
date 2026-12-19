@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Korean earthquakes, located independently</title>
+<meta name="description" content="Every earthquake in KMA's list, re-picked and re-located from the raw waveforms with an open pipeline, with its stations, picks and uncertainties. Updated hourly.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+:root {
+  --bg: #ffffff; --fg: #1d2327; --muted: #5f6b73; --line: #dfe4e7; --panel: #f6f8f9;
+  --accent: #1f6f78; --kma: #6b7780; --good: #2a7d4f; --bad: #b3412e;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #14181b; --fg: #e6eaec; --muted: #9aa6ad; --line: #2b3237; --panel: #1b2125;
+          --accent: #5ec6d0; --kma: #9aa6ad; --good: #6cc592; --bad: #ef8a75; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+       font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans KR", sans-serif; }
+a { color: var(--accent); }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 16px; }
+header { padding: 22px 0 8px; }
+header .home { font-size: 13px; color: var(--muted); text-decoration: none; }
+h1 { font-size: 24px; margin: 6px 0 4px; font-weight: 650; }
+.lede { color: var(--muted); margin: 0 0 12px; max-width: 820px; }
+.stats { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 14px; }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-width: 150px; }
+.stat b { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 12.5px; color: var(--muted); }
+#map { height: 62vh; min-height: 380px; border: 1px solid var(--line); border-radius: 8px; }
+.legend { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font-size: 12px; line-height: 1.45; }
+.legend i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; border: 1px solid #333; }
+.legend .sq { border-radius: 0; background: transparent; border: 1.5px solid var(--kma); }
+.leaflet-popup-content { font-size: 13px; line-height: 1.45; }
+.leaflet-popup-content table td { padding: 0 6px 0 0; }
+h2 { font-size: 18px; margin: 26px 0 8px; font-weight: 650; }
+table.ev { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+table.ev th, table.ev td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.ev th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
+table.ev tbody tr { cursor: pointer; }
+table.ev tbody tr:hover, table.ev tbody tr.sel { background: var(--panel); }
+.tablewrap { overflow-x: auto; }
+.muted { color: var(--muted); }
+.place { white-space: normal !important; min-width: 160px; }
+#detail { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-top: 12px; display: none; }
+#detail h3 { margin: 0 0 8px; font-size: 16px; }
+.cmp { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin-bottom: 10px; }
+.cmp div { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--bg); }
+.cmp h4 { margin: 0 0 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.res-pos { color: var(--bad); } .res-neg { color: var(--accent); } .unused { color: var(--muted); text-decoration: line-through; }
+.method p, .method li { max-width: 860px; }
+.method ol { padding-left: 20px; }
+footer { color: var(--muted); font-size: 13px; padding: 24px 0 40px; border-top: 1px solid var(--line); margin-top: 30px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <a class="home" href="https://seismoseo.github.io/">&larr; Minseong Seo</a>
+  <h1>Korean earthquakes, located independently</h1>
+  <p class="lede">Every earthquake in the Korea Meteorological Administration's list, re-picked and re-located from
+  the raw waveforms with an open pipeline. Each location comes with its stations, picks, residuals and a 95&nbsp;%
+  uncertainty, next to KMA's own location. Checked every hour.</p>
+</header>
+
+<div class="stats" id="stats"></div>
+<div id="map" role="region" aria-label="Map of located earthquakes"></div>
+
+<div id="detail" aria-live="polite"></div>
+
+<h2>Events</h2>
+<div class="tablewrap">
+<table class="ev" id="evtable">
+  <thead><tr><th>Time (KST)</th><th>M</th><th>Region (KMA)</th><th>Depth, ours</th><th>Depth, KMA</th>
+  <th>Shift from KMA</th><th>95&nbsp;% ellipse</th><th>Stations</th><th>Picks P/S</th></tr></thead>
+  <tbody></tbody>
+</table>
+</div>
+
+<section class="method">
+<h2>How each event is located</h2>
+<ol>
+  <li><b>Event list.</b> KMA's earthquake list on <a href="https://necis.kma.go.kr">NECIS</a>, read every hour.
+  An event appears here once NECIS has published its waveform files, usually within hours.</li>
+  <li><b>Waveforms.</b> The event's waveform files from NECIS: KMA's KS network, accelerometers and velocity
+  sensors, at the stations within 100&nbsp;km of KMA's epicentre.</li>
+  <li><b>Picks.</b> P and S arrival times picked automatically by PhaseNet+
+  (<a href="https://github.com/AI4EPS/EQNet">EQNet</a>), each with a probability.</li>
+  <li><b>Location.</b> HYPOINVERSE (hyp1.40; Klein, 2002, USGS Open-File Report 02-171) in a one-dimensional
+  crustal model (Kim 1983: P 5.98, 6.38 and 7.95&nbsp;km/s, S 3.40, 3.79 and 4.58&nbsp;km/s, layer tops at 0, 15 and
+  32&nbsp;km). Each pick is weighted by its probability; picks that do not fit are down-weighted to zero and shown
+  struck through in the event's table.</li>
+  <li><b>Uncertainty.</b> The 95&nbsp;% ellipse and the 95&nbsp;% depth interval come from HYPOINVERSE's covariance
+  matrix. They say how tightly the picks fix the location <em>in this velocity model</em>; they do not include the
+  model's own error, which can move absolute positions by several hundred metres or more.</li>
+</ol>
+<p>All steps run in <a href="https://github.com/seismoseo/PocketQuake">PocketQuake</a> (open source), with its
+default settings for KMA data. Every number on this page, down to each station's residual, is in
+<a href="data/events.json">data/events.json</a> (also <a href="data/events.csv">data/events.csv</a>).</p>
+<h2>Why</h2>
+<p>KMA's list gives epicentres to 0.01&deg; (about 1&nbsp;km) and depths in whole kilometres, without the stations,
+picks or uncertainties behind them. Here each location can be checked: which stations recorded the event, how well
+each arrival fits, and how large the uncertainty is.</p>
+<h2>Limits</h2>
+<ul>
+  <li>Picks are automatic and not reviewed by an analyst.</li>
+  <li>Only KMA's KS stations are used; KIGAM's KG network is published about three days later.</li>
+  <li>A single 1-D velocity model for all of Korea; offshore events and events far outside the network are less
+  well constrained (large azimuthal gap).</li>
+  <li>Magnitudes are KMA's.</li>
+</ul>
+</section>
+
+<footer>
+  <span id="updated"></span> &middot; Maintained by <a href="https://seismoseo.github.io/">Minseong Seo</a>.
+  Waveforms and the event list: KMA (NECIS). Map data &copy; OpenStreetMap contributors.
+</footer>
+</div>
+
+<script>
+const DEPTH_BINS = [5, 10, 15, 20];                                       // km
+const DEPTH_COLORS = ["#f0e442", "#f39c3d", "#d9534f", "#9b2d86", "#4b1a7a"];  // shallow -> deep
+const fmt = (x, d = 1) => (x === null || x === undefined || Number.isNaN(+x)) ? "–" : (+x).toFixed(d);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+function depthColor(z) { let i = 0; while (i < DEPTH_BINS.length && z >= DEPTH_BINS[i]) i++; return DEPTH_COLORS[i]; }
+function kst(utc) {                                                       // "YYYY-MM-DD hh:mm:ss" UTC -> KST
+  const t = new Date(utc.replace(" ", "T") + "Z"); t.setUTCHours(t.getUTCHours() + 9);
+  return t.toISOString().slice(0, 19).replace("T", " ");
+}
+function ellipse(lat, lon, a, b, azDeg, n = 48) {                         // a, b: semi-axes (km); az: major axis, deg from N
+  const pts = [], az = azDeg * Math.PI / 180, kmLat = 111.19, kmLon = 111.19 * Math.cos(lat * Math.PI / 180);
+  for (let i = 0; i <= n; i++) {
+    const t = 2 * Math.PI * i / n, u = a * Math.cos(t), v = b * Math.sin(t);          // u along the major axis
+    const north = u * Math.cos(az) - v * Math.sin(az), east = u * Math.sin(az) + v * Math.cos(az);
+    pts.push([lat + north / kmLat, lon + east / kmLon]);
+  }
+  return pts;
+}
+function median(a) { const s = a.filter(x => x !== null && !Number.isNaN(+x)).map(Number).sort((x, y) => x - y);
+  return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; }
+
+const map = L.map("map", {scrollWheelZoom: true}).setView([36.3, 127.8], 7);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  {maxZoom: 15, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
+const legend = L.control({position: "bottomright"});
+legend.onAdd = () => { const d = L.DomUtil.create("div", "legend");
+  const labels = ["< 5 km", "5–10 km", "10–15 km", "15–20 km", "≥ 20 km"];
+  d.innerHTML = "<b>Depth (ours)</b><br>" + labels.map((l, i) => `<i style="background:${DEPTH_COLORS[i]}"></i>${l}`).join("<br>")
+    + '<br><i class="sq"></i>KMA location<br><span class="muted">Ring: 95 % ellipse</span>';
+  return d; };
+legend.addTo(map);
+
+const markers = {};
+let selected = null;
+
+function popupHtml(e) {
+  if (e.status !== "located")
+    return `<b>${kst(e.origin_utc)} KST · M ${fmt(e.kma_mag)}</b><br>${esc(e.kma_location)}<br>`
+      + `<span class="muted">Not located (${esc(e.status.replace("_", " "))}). KMA: ${fmt(e.kma_lat, 2)}, ${fmt(e.kma_lon, 2)}, ${fmt(e.kma_depth_km, 0)} km</span>`;
+  return `<b>${kst(e.origin_utc)} KST · M ${fmt(e.kma_mag)}</b><br>${esc(e.kma_location)}<table>`
+    + `<tr><td>Ours</td><td>${fmt(e.lat, 4)}, ${fmt(e.lon, 4)}, ${fmt(e.depth_km)} ± ${fmt(e.depth95_km)} km</td></tr>`
+    + `<tr><td>KMA</td><td>${fmt(e.kma_lat, 2)}, ${fmt(e.kma_lon, 2)}, ${fmt(e.kma_depth_km, 0)} km</td></tr>`
+    + `<tr><td>Shift</td><td>${fmt(e.shift_from_kma_km, 2)} km</td></tr>`
+    + `<tr><td>Data</td><td>${e.n_stations} stations, ${e.n_p} P + ${e.n_s} S picks</td></tr></table>`
+    + `<a href="#detail" onclick="showDetail('${e.event_id}');return false;">Stations and residuals</a>`;
+}
+
+function showDetail(id) {
+  const e = window.EVENTS.find(x => x.event_id === id); if (!e) return;
+  document.querySelectorAll("#evtable tbody tr").forEach(r => r.classList.toggle("sel", r.dataset.id === id));
+  const box = document.getElementById("detail"); box.style.display = "block";
+  if (e.status !== "located") { box.innerHTML = `<h3>${kst(e.origin_utc)} KST · M ${fmt(e.kma_mag)}</h3><p class="muted">Not located (${esc(e.status)}).</p>`; return; }
+  const ph = (e.phases || []).slice().sort((a, b) => a.dist_km - b.dist_km || (a.phase > b.phase ? 1 : -1));
+  const rows = ph.map(p => { const used = p.weight > 0, r = p.residual_s;
+    const cls = used ? (r >= 0 ? "res-pos" : "res-neg") : "unused";
+    return `<tr><td>${esc(p.network)}.${esc(p.station)}</td><td>${esc(p.channel)}</td><td>${p.phase}</td><td>${fmt(p.dist_km)}</td>`
+      + `<td>${fmt(p.azimuth, 0)}</td><td class="${cls}">${r >= 0 ? "+" : ""}${fmt(r, 2)}</td><td>${fmt(p.weight, 2)}</td></tr>`; }).join("");
+  box.innerHTML = `<h3>${kst(e.origin_utc)} KST · M ${fmt(e.kma_mag)} · ${esc(e.kma_location)}</h3>`
+    + `<div class="cmp"><div><h4>Ours (HYPOINVERSE, kim1983)</h4>${fmt(e.lat, 4)}° N, ${fmt(e.lon, 4)}° E<br>`
+    + `Depth ${fmt(e.depth_km)} km (95 %: ± ${fmt(e.depth95_km)} km)<br>95 % ellipse ${fmt(e.ell95_major_km, 2)} × ${fmt(e.ell95_minor_km, 2)} km (semi-axes), major axis ${fmt(e.ell95_az_deg, 0)}° from N<br>`
+    + `Origin ${esc((e.origin_utc_ours || "").replace("T", " ").slice(0, 22))} UTC</div>`
+    + `<div><h4>KMA</h4>${fmt(e.kma_lat, 2)}° N, ${fmt(e.kma_lon, 2)}° E<br>Depth ${fmt(e.kma_depth_km, 0)} km<br>`
+    + `Origin ${esc(e.origin_utc)} UTC<br>NECIS event ${esc(e.necis_id)}</div>`
+    + `<div><h4>Fit</h4>${e.n_stations} stations within 100 km; ${e.n_p} P + ${e.n_s} S picks<br>Nearest station ${fmt(e.nearest_km)} km; azimuthal gap ${fmt(e.gap_deg, 0)}°<br>`
+    + `RMS residual ${fmt(e.rms_s, 2)} s; shift from KMA ${fmt(e.shift_from_kma_km, 2)} km</div></div>`
+    + `<div class="tablewrap"><table class="ev"><thead><tr><th>Station</th><th>Channel</th><th>Phase</th><th>Distance (km)</th><th>Azimuth (°)</th>`
+    + `<th>Residual (s)</th><th>Weight</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    + `<p class="muted">Residual = observed minus computed arrival time. Weight 0 (struck through): not used.</p>`;
+}
+
+function select(id, zoom) {
+  const m = markers[id]; if (!m) return;
+  if (zoom) map.setView(m.getLatLng(), Math.max(map.getZoom(), 11));
+  m.openPopup(); showDetail(id);
+}
+
+fetch("data/events.json", {cache: "no-store"}).then(r => r.json()).then(d => {
+  const ev = d.events; window.EVENTS = ev;
+  const loc = ev.filter(e => e.status === "located");
+  const bounds = [];
+  ev.slice().reverse().forEach(e => {
+    if (e.status === "located") {
+      const c = depthColor(e.depth_km);
+      L.polyline([[e.kma_lat, e.kma_lon], [e.lat, e.lon]], {color: "#6b7780", weight: 1, dashArray: "3 3"}).addTo(map);
+      L.marker([e.kma_lat, e.kma_lon], {icon: L.divIcon({className: "", iconSize: [9, 9],
+        html: '<div style="width:9px;height:9px;border:1.5px solid #6b7780;box-sizing:border-box"></div>'}), interactive: false}).addTo(map);
+      if (e.ell95_major_km) L.polygon(ellipse(e.lat, e.lon, e.ell95_major_km, e.ell95_minor_km, e.ell95_az_deg),
+        {color: c, weight: 1.5, fillOpacity: 0.08, interactive: false}).addTo(map);
+      const m = L.circleMarker([e.lat, e.lon], {radius: 4 + 2.2 * Math.max(e.kma_mag || 0, 0), color: "#222", weight: 1,
+        fillColor: c, fillOpacity: 0.9}).addTo(map).bindPopup(popupHtml(e));
+      m.on("click", () => showDetail(e.event_id)); markers[e.event_id] = m; bounds.push([e.lat, e.lon]);
+    } else if (e.kma_lat !== null) {
+      const m = L.circleMarker([e.kma_lat, e.kma_lon], {radius: 5, color: "#6b7780", weight: 1.5, fill: false, dashArray: "2 2"})
+        .addTo(map).bindPopup(popupHtml(e));
+      markers[e.event_id] = m; bounds.push([e.kma_lat, e.kma_lon]);
+    }
+  });
+  if (bounds.length > 1) map.fitBounds(bounds, {padding: [30, 30], maxZoom: 10});
+  const tb = document.querySelector("#evtable tbody");
+  tb.innerHTML = ev.map(e => {
+    const ok = e.status === "located";
+    return `<tr data-id="${e.event_id}"><td>${kst(e.origin_utc)}</td><td>${fmt(e.kma_mag)}</td><td class="place">${esc(e.kma_location)}</td>`
+      + (ok ? `<td>${fmt(e.depth_km)} ± ${fmt(e.depth95_km)} km</td><td>${fmt(e.kma_depth_km, 0)} km</td><td>${fmt(e.shift_from_kma_km, 2)} km</td>`
+            + `<td>${fmt(e.ell95_major_km, 2)} × ${fmt(e.ell95_minor_km, 2)} km</td><td>${e.n_stations}</td><td>${e.n_p} / ${e.n_s}</td>`
+            : `<td colspan="6" class="muted">not located (${esc(e.status.replace("_", " "))})</td>`) + "</tr>"; }).join("");
+  tb.querySelectorAll("tr").forEach(r => r.addEventListener("click", () => select(r.dataset.id, true)));
+  const stats = [
+    [loc.length, "events located"],
+    [loc.length ? fmt(median(loc.map(e => e.shift_from_kma_km)), 2) + " km" : "–", "median shift from KMA"],
+    [loc.length ? fmt(median(loc.map(e => e.ell95_major_km)), 2) + " km" : "–", "median 95 % ellipse (semi-major)"],
+    [loc.length ? fmt(median(loc.map(e => e.depth95_km)), 1) + " km" : "–", "median 95 % depth interval (±)"],
+  ];
+  document.getElementById("stats").innerHTML = stats.map(s => `<div class="stat"><b>${s[0]}</b><span>${s[1]}</span></div>`).join("");
+  document.getElementById("updated").textContent = "Data updated " + kst(d.generated_utc.replace("T", " ").replace("Z", "")) + " KST";
+}).catch(err => { document.getElementById("stats").innerHTML = '<div class="stat"><b>–</b><span>could not load data/events.json</span></div>'; });
+</script>
+</body>
+</html>
