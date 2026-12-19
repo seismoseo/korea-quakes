@@ -62,7 +62,8 @@ footer { color: var(--muted); font-size: 13px; padding: 24px 0 40px; border-top:
   <h1>Korean earthquakes, located independently</h1>
   <p class="lede">Every earthquake in the Korea Meteorological Administration's list, re-picked and re-located from
   the raw waveforms with an open pipeline. Each location comes with its stations, picks, residuals and a 95&nbsp;%
-  uncertainty, next to KMA's own location. Checked every hour.</p>
+  uncertainty, next to KMA's own location, and, where the records allow, an independent local magnitude (ML) and
+  moment magnitude (Mw). Checked every hour.</p>
 </header>
 
 <div class="stats" id="stats"></div>
@@ -73,7 +74,7 @@ footer { color: var(--muted); font-size: 13px; padding: 24px 0 40px; border-top:
 <h2>Events</h2>
 <div class="tablewrap">
 <table class="ev" id="evtable">
-  <thead><tr><th>Time (KST)</th><th>M</th><th>Region (KMA)</th><th>Depth, ours</th><th>Depth, KMA</th>
+  <thead><tr><th>Time (KST)</th><th>M (KMA)</th><th>ML, ours</th><th>Mw, ours</th><th>Region (KMA)</th><th>Depth, ours</th><th>Depth, KMA</th>
   <th>Shift from KMA</th><th>95&nbsp;% ellipse</th><th>Stations</th><th>Picks P/S</th></tr></thead>
   <tbody></tbody>
 </table>
@@ -95,6 +96,13 @@ footer { color: var(--muted); font-size: 13px; padding: 24px 0 40px; border-top:
   <li><b>Uncertainty.</b> The 95&nbsp;% ellipse and the 95&nbsp;% depth interval come from HYPOINVERSE's covariance
   matrix. They say how tightly the picks fix the location <em>in this velocity model</em>; they do not include the
   model's own error, which can move absolute positions by several hundred metres or more.</li>
+  <li><b>Magnitudes.</b> With the code of the <a href="https://github.com/seismoseo/korean_mw_ml">Korean Mw–ML
+  study</a>, unchanged, on the same records and our location: ML on the Sheen et al. (2018) scale (Wood–Anderson,
+  median over sites 10–100&nbsp;km away), and Mw from S-wave spectra (multitaper, 1/r spreading and
+  Q(f)&nbsp;=&nbsp;229.2&nbsp;f<sup>0.73</sup>, generalized Boatwright fit over 0.5–20&nbsp;Hz, shear velocity at the
+  event's depth from Kim &amp; Kim, 1983). Each is shown only at the study's quality grades A or B, with its grade and a
+  95&nbsp;% interval from resampling stations; small events often have no grade-A or -B Mw (no low-frequency plateau
+  above the noise), and then the reason is given.</li>
 </ol>
 <p>All steps run in <a href="https://github.com/seismoseo/PocketQuake">PocketQuake</a> (open source), with its
 default settings for KMA data. Every number on this page, down to each station's residual, is in
@@ -109,7 +117,8 @@ each arrival fits, and how large the uncertainty is.</p>
   <li>Only KMA's KS stations are used; KIGAM's KG network is published about three days later.</li>
   <li>A single 1-D velocity model for all of Korea; offshore events and events far outside the network are less
   well constrained (large azimuthal gap).</li>
-  <li>Magnitudes are KMA's.</li>
+  <li>Station responses come from the study's response files; a station with no matching response is left out of
+  the magnitudes.</li>
 </ul>
 </section>
 
@@ -138,6 +147,13 @@ function ellipse(lat, lon, a, b, azDeg, n = 48) {                         // a, 
   }
   return pts;
 }
+const REASONS = {few_stations: "too few stations", plateau_extrapolated: "no low-frequency plateau",
+  few_common_window_stations: "too few stations in both windows", estimator_sensitivity: "multitaper and Fourier disagree",
+  source_shape_sensitivity: "Boatwright and Brune disagree", window_sensitivity: "window lengths disagree",
+  poor_source_fit: "poor spectral fit", insufficient_usable_frequency_band: "usable band too narrow",
+  too_few_usable_triplets: "too few usable records", waveform_processing_error: "processing error"};
+const reasonText = r => (r || "").split(";").filter(Boolean).map(x => REASONS[x] || x.replace(/_/g, " ")).join(", ");
+function mag(v, g) { return (v === null || v === undefined) ? "–" : `${fmt(v, 1)} <span class="muted">${esc(g)}</span>`; }
 function median(a) { const s = a.filter(x => x !== null && !Number.isNaN(+x)).map(Number).sort((x, y) => x - y);
   return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; }
 
@@ -163,6 +179,7 @@ function popupHtml(e) {
     + `<tr><td>Ours</td><td>${fmt(e.lat, 4)}, ${fmt(e.lon, 4)}, ${fmt(e.depth_km)} ± ${fmt(e.depth95_km)} km</td></tr>`
     + `<tr><td>KMA</td><td>${fmt(e.kma_lat, 2)}, ${fmt(e.kma_lon, 2)}, ${fmt(e.kma_depth_km, 0)} km</td></tr>`
     + `<tr><td>Shift</td><td>${fmt(e.shift_from_kma_km, 2)} km</td></tr>`
+    + `<tr><td>Magnitude</td><td>ML ${mag(e.ml, e.ml_grade)}, Mw ${mag(e.mw, e.mw_grade)} (KMA ML ${fmt(e.kma_mag)})</td></tr>`
     + `<tr><td>Data</td><td>${e.n_stations} stations, ${e.n_p} P + ${e.n_s} S picks</td></tr></table>`
     + `<a href="#detail" onclick="showDetail('${e.event_id}');return false;">Stations and residuals</a>`;
 }
@@ -184,7 +201,12 @@ function showDetail(id) {
     + `<div><h4>KMA</h4>${fmt(e.kma_lat, 2)}° N, ${fmt(e.kma_lon, 2)}° E<br>Depth ${fmt(e.kma_depth_km, 0)} km<br>`
     + `Origin ${esc(e.origin_utc)} UTC<br>NECIS event ${esc(e.necis_id)}</div>`
     + `<div><h4>Fit</h4>${e.n_stations} stations within 100 km; ${e.n_p} P + ${e.n_s} S picks<br>Nearest station ${fmt(e.nearest_km)} km; azimuthal gap ${fmt(e.gap_deg, 0)}°<br>`
-    + `RMS residual ${fmt(e.rms_s, 2)} s; shift from KMA ${fmt(e.shift_from_kma_km, 2)} km</div></div>`
+    + `RMS residual ${fmt(e.rms_s, 2)} s; shift from KMA ${fmt(e.shift_from_kma_km, 2)} km</div>`
+    + `<div><h4>Magnitudes (ours)</h4>`
+    + (e.ml !== null && e.ml !== undefined ? `ML ${fmt(e.ml, 2)} (95 %: ${fmt(e.ml_lo, 2)}–${fmt(e.ml_hi, 2)}), grade ${esc(e.ml_grade)}, ${e.ml_n} sites<br>` : `ML not determined (${e.ml_n ?? 0} sites)<br>`)
+    + (e.mw !== null && e.mw !== undefined ? `Mw ${fmt(e.mw, 2)} (95 %: ${fmt(e.mw_lo, 2)}–${fmt(e.mw_hi, 2)}), grade ${esc(e.mw_grade)}, ${e.mw_n} sites; M0 ${(+e.m0_Nm).toExponential(2)} N·m`
+       : `Mw not determined` + (e.mw_grade ? ` (grade ${esc(e.mw_grade)}: ${esc(reasonText(e.mw_reasons))})` : ""))
+    + `<br>KMA ML ${fmt(e.kma_mag)}</div></div>`
     + `<div class="tablewrap"><table class="ev"><thead><tr><th>Station</th><th>Channel</th><th>Phase</th><th>Distance (km)</th><th>Azimuth (°)</th>`
     + `<th>Residual (s)</th><th>Weight</th></tr></thead><tbody>${rows}</tbody></table></div>`
     + `<p class="muted">Residual = observed minus computed arrival time. Weight 0 (struck through): not used.</p>`;
@@ -221,7 +243,7 @@ fetch("data/events.json", {cache: "no-store"}).then(r => r.json()).then(d => {
   const tb = document.querySelector("#evtable tbody");
   tb.innerHTML = ev.map(e => {
     const ok = e.status === "located";
-    return `<tr data-id="${e.event_id}"><td>${kst(e.origin_utc)}</td><td>${fmt(e.kma_mag)}</td><td class="place">${esc(e.kma_location)}</td>`
+    return `<tr data-id="${e.event_id}"><td>${kst(e.origin_utc)}</td><td>${fmt(e.kma_mag)}</td><td>${mag(e.ml, e.ml_grade)}</td><td>${mag(e.mw, e.mw_grade)}</td><td class="place">${esc(e.kma_location)}</td>`
       + (ok ? `<td>${fmt(e.depth_km)} ± ${fmt(e.depth95_km)} km</td><td>${fmt(e.kma_depth_km, 0)} km</td><td>${fmt(e.shift_from_kma_km, 2)} km</td>`
             + `<td>${fmt(e.ell95_major_km, 2)} × ${fmt(e.ell95_minor_km, 2)} km</td><td>${e.n_stations}</td><td>${e.n_p} / ${e.n_s}</td>`
             : `<td colspan="6" class="muted">not located (${esc(e.status.replace("_", " "))})</td>`) + "</tr>"; }).join("");
@@ -231,6 +253,7 @@ fetch("data/events.json", {cache: "no-store"}).then(r => r.json()).then(d => {
     [loc.length ? fmt(median(loc.map(e => e.shift_from_kma_km)), 2) + " km" : "–", "median shift from KMA"],
     [loc.length ? fmt(median(loc.map(e => e.ell95_major_km)), 2) + " km" : "–", "median 95 % ellipse (semi-major)"],
     [loc.length ? fmt(median(loc.map(e => e.depth95_km)), 1) + " km" : "–", "median 95 % depth interval (±)"],
+    [`${loc.filter(e => e.ml !== null && e.ml !== undefined).length} / ${loc.filter(e => e.mw !== null && e.mw !== undefined).length}`, "with ML / with Mw (grade A or B)"],
   ];
   document.getElementById("stats").innerHTML = stats.map(s => `<div class="stat"><b>${s[0]}</b><span>${s[1]}</span></div>`).join("");
   document.getElementById("updated").textContent = "Data updated " + kst(d.generated_utc.replace("T", " ").replace("Z", "")) + " KST";
