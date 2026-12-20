@@ -26,8 +26,8 @@ study's 50-bin median method, and that study's curve), and a 2-D histogram of Za
 distances. The nearest neighbours are computed in the browser as soon as the catalog loads, over all located events,
 with the settings of `kma_absolute_location/nnd.py` (KMA ML, fractal dimension 1.6, 500 km search, 0.05 km floor, η₀
 where a two-Gaussian mixture on log₁₀ η crosses, triggering links up to 10 km); they were checked against that module
-(same neighbour for every event). An event's popup on the map says whether it is background or triggered and marks it
-on the histogram of all located events.
+(same neighbour for every event). An event's popup on the map says whether it is background or triggered; its details
+below the map show its cluster (the events joined to it by triggered links) on an enlarged map and in time.
 
 Geology: the map's *Geology* switch shows KIGAM's 1:250,000 digital geological map of Korea
 ([doi:10.22747/data.20231227.5375](https://doi.org/10.22747/data.20231227.5375)), simplified to about 100 m and grouped

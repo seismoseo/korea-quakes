@@ -80,7 +80,12 @@ table.ev th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
 @media (max-width: 760px) { .fig { grid-template-columns: 1fr; } }
 .fig .pl { height: 330px; }
 .caption { font-size: 13px; max-width: 1040px; margin: 4px 0 0; }
-canvas.nndmini { display: block; width: 230px; height: 150px; margin: 4px 0 2px; }
+.clus { margin: 4px 0 12px; }
+.clus h4 { margin: 0 0 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.clusfig { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; }
+@media (max-width: 760px) { .clusfig { grid-template-columns: 1fr; } }
+#c-map { height: 300px; border: 1px solid var(--fg); }
+#c-tm { height: 300px; }
 footer { color: var(--muted); font-size: 13px; padding: 24px 0 40px; border-top: 1px solid var(--line); margin-top: 30px; }
 </style>
 </head>
@@ -137,7 +142,7 @@ time T and distance R to each event's nearest earlier neighbour among all locate
 KMA ML, b&nbsp;=&nbsp;<span class="nnd-b">…</span>, fractal dimension 1.6, q&nbsp;=&nbsp;0.5), counted in 0.2-unit
 cells. An event is triggered when η&nbsp;=&nbsp;TR is below the dashed line (log<sub>10</sub>&nbsp;η<sub>0</sub>&nbsp;=&nbsp;<span
 class="nnd-eta0">…</span>, where a two-Gaussian mixture of log<sub>10</sub>&nbsp;η crosses) and its neighbour is within
-10&nbsp;km. Star: the event opened on the map, whose popup shows the same plot for all located events.</p>
+10&nbsp;km. Star: the event opened on the map.</p>
 </section>
 
 <h2>Events</h2>
@@ -308,7 +313,6 @@ function popupHtml(e) {
     + `<tr><td>Magnitude</td><td>ML ${mag(e.ml, e.mlg)}, Mw ${mag(e.mw, e.mwg)} (KMA ML ${fmt(e.m)})</td></tr>`
     + `<tr><td>Data</td><td>${e.nsta} stations, ${e.np} P + ${e.ns} S picks</td></tr>`
     + `<tr><td>Clustering</td><td>${nndText(e)}</td></tr></table>`
-    + (NNDRES && NNDRES.byId[e.id] && NNDRES.byId[e.id].lT !== undefined ? '<canvas class="nndmini"></canvas>' : "")
     + `<a href="#" onclick="showDetail('${e.id}');return false;">Stations and residuals</a>`;
 }
 function drawExtra(e, group) {
@@ -379,19 +383,22 @@ async function showDetail(id, zoom) {
   const box = document.getElementById("detail"); box.style.display = "block";
   if (zoom && markers[id]) { map.setView(markers[id].getLatLng(), Math.max(map.getZoom(), 11)); markers[id].openPopup(); }
   selLayer.clearLayers(); if (e.ok) drawExtra(e, selLayer);
-  if (!e.ok) { box.innerHTML = `<h3>${kst(e.t)} KST · M ${fmt(e.m)} · ${esc(e.place)}</h3><p class="muted">Not located (${esc(STATUS[e.st] || e.st)}).</p>`; return; }
-  box.innerHTML = `<h3>${kst(e.t)} KST · M ${fmt(e.m)} · ${esc(e.place)}</h3><p class="muted">Loading…</p>`;
+  const head = `<h3>${kst(e.t)} KST · M ${fmt(e.m)} · ${esc(e.place)}</h3>`;
+  if (CMAP) { CMAP.remove(); CMAP = null; }
+  if (!e.ok) { box.innerHTML = head + `<p class="muted">Not located (${esc(STATUS[e.st] || e.st)}).</p>`; return; }
+  box.innerHTML = head + '<div id="d-info"><p class="muted">Loading…</p></div><div class="clus" id="d-clus"></div><div id="d-ph"></div>';
+  drawCluster(e);
   let d;
   try { d = await (await fetch(`data/events/${id.slice(0, 4)}/${id}.json`)).json(); }
-  catch (err) { box.innerHTML += '<p class="muted">Could not load the details.</p>'; return; }
+  catch (err) { if (SEL_ID === id) document.getElementById("d-info").innerHTML = '<p class="muted">Could not load the details.</p>'; return; }
+  if (SEL_ID !== id) return;                       // another event was opened meanwhile
   const P = d.phase_fields, ph = d.phases.map(p => Object.fromEntries(P.map((k, i) => [k, p[i]])))
     .sort((a, b) => a.dist_km - b.dist_km || (a.phase > b.phase ? 1 : -1));
   const rows = ph.map(p => { const used = p.weight > 0, r = p.residual_s, cls = used ? (r >= 0 ? "res-pos" : "res-neg") : "unused";
     return `<tr><td>${esc(p.network)}.${esc(p.station)}</td><td>${esc(p.channel)}</td><td>${p.phase}</td><td>${fmt(p.dist_km)}</td>`
       + `<td>${fmt(p.azimuth, 0)}</td><td class="${cls}">${r >= 0 ? "+" : ""}${fmt(r, 2)}</td><td>${fmt(p.weight, 2)}</td></tr>`; }).join("");
   const src = (INDEX && INDEX.sources && INDEX.sources[d.source]) || "";
-  box.innerHTML = `<h3>${kst(e.t)} KST · M ${fmt(e.m)} · ${esc(e.place)}</h3>`
-    + `<div class="cmp"><div><h4>Ours (HYPOINVERSE, kim1983)</h4>${fmt(d.lat, 4)}° N, ${fmt(d.lon, 4)}° E<br>`
+  document.getElementById("d-info").innerHTML = `<div class="cmp"><div><h4>Ours (HYPOINVERSE, kim1983)</h4>${fmt(d.lat, 4)}° N, ${fmt(d.lon, 4)}° E<br>`
     + `Depth ${fmt(d.depth_km)} km (95 %: ± ${fmt(d.depth95_km)} km)<br>95 % ellipse ${fmt(d.ell95_major_km, 2)} × ${fmt(d.ell95_minor_km, 2)} km (semi-axes), major axis ${fmt(d.ell95_az_deg, 0)}° from N<br>`
     + `Origin ${esc((d.origin_utc_ours || "").replace("T", " ").slice(0, 22))} UTC</div>`
     + `<div><h4>KMA</h4>${fmt(d.kma_lat, 2)}° N, ${fmt(d.kma_lon, 2)}° E<br>Depth ${fmt(d.kma_depth_km, 0)} km<br>`
@@ -404,10 +411,60 @@ async function showDetail(id, zoom) {
     + (d.mw !== null && d.mw !== undefined ? `Mw ${fmt(d.mw, 2)} (95 %: ${fmt(d.mw_lo, 2)}–${fmt(d.mw_hi, 2)}), grade ${esc(d.mw_grade)}, ${d.mw_n} sites; M0 ${(+d.m0_Nm).toExponential(2)} N·m`
        : (d.magnitude_status ? `Mw not determined` + (d.mw_grade ? ` (grade ${esc(d.mw_grade)}: ${esc(reasonText(d.mw_reasons))})` : "") : `Mw not yet computed`))
     + `<br>KMA ML ${fmt(d.kma_mag)}</div></div>`
-    + `<p class="muted">Located by the ${esc(src)}.</p>`
-    + `<div class="tablewrap"><table class="ev"><thead><tr><th>Station</th><th>Channel</th><th>Phase</th><th>Distance (km)</th><th>Azimuth (°)</th>`
+    + `<p class="muted">Located by the ${esc(src)}.</p>`;
+  document.getElementById("d-ph").innerHTML = `<div class="tablewrap"><table class="ev"><thead><tr><th>Station</th><th>Channel</th><th>Phase</th><th>Distance (km)</th><th>Azimuth (°)</th>`
     + `<th>Residual (s)</th><th>Weight</th></tr></thead><tbody>${rows}</tbody></table></div>`
     + `<p class="muted">Residual = observed minus computed arrival time. Weight 0 (struck through): not used.</p>`;
+}
+
+// The event's cluster: events joined by triggered nearest-neighbour links (statistics, panel d), over all located
+// events whatever the filters. Map: the cluster enlarged; time-magnitude: the cluster in time (KMA ML, as clustered).
+let CMAP = null, PLOTLY_LOADING = null;
+function ensurePlotly() { if (!PLOTLY_LOADING) PLOTLY_LOADING = loadScript(PLOTLY_URL); return PLOTLY_LOADING; }
+function starIcon(px) {
+  return L.divIcon({className: "", iconSize: [px, px], iconAnchor: [px / 2, px / 2], html: `<svg width="${px}" height="${px}" viewBox="-10 -10 20 20">`
+    + `<path d="M0,-9 L2.1,-2.9 8.6,-2.8 3.4,1.1 5.3,7.3 0,3.6 -5.3,7.3 -3.4,1.1 -8.6,-2.8 -2.1,-2.9Z" fill="#1d2327" stroke="#fff" stroke-width="1.2"/></svg>`});
+}
+async function drawCluster(e) {
+  const el = document.getElementById("d-clus"); if (!el) return;
+  if (e.m === null || e.m === undefined) { el.innerHTML = ""; return; }
+  if (!NNDRES) { el.innerHTML = '<h4>Cluster</h4><p class="muted">Computing…</p>'; return; }
+  const ids = NNDRES.members[NNDRES.root[e.id]] || [e.id];
+  if (ids.length < 2) { el.innerHTML = "<h4>Cluster</h4>No other event is linked to this one."; return; }
+  const byId = new Map(EV.map(x => [x.id, x])), cl = ids.map(i => byId.get(i));
+  const big = cl.reduce((a, x) => (+x.m > +a.m ? x : a), cl[0]);
+  el.innerHTML = `<h4>Cluster: ${cl.length} events, ${kst(cl[0].t).slice(0, 10)} to ${kst(cl[cl.length - 1].t).slice(0, 10)}, largest M ${fmt(big.m)}</h4>`
+    + '<div class="clusfig"><div id="c-map"></div><div id="c-tm"></div></div>'
+    + '<p class="caption">Blue: the cluster\'s background event; red: events it triggered, directly or in turn; star: this event; '
+    + 'grey: other located events. Magnitudes: KMA ML, as used for the clustering.</p>';
+  // enlarged map
+  CMAP = L.map("c-map", {preferCanvas: true, zoomControl: true, attributionControl: false});
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 15, opacity: 0.6}).addTo(CMAP);
+  L.control.scale({imperial: false, position: "bottomright"}).addTo(CMAP);
+  const lat = cl.map(x => x.lat), lon = cl.map(x => x.lon), pad = 0.02;
+  const bb = L.latLngBounds([Math.min(...lat) - pad, Math.min(...lon) - pad], [Math.max(...lat) + pad, Math.max(...lon) + pad]);
+  CMAP.fitBounds(bb, {maxZoom: 13});
+  const inC = new Set(ids), vb = CMAP.getBounds().pad(0.2);
+  EV.forEach(x => { if (x.ok && !inC.has(x.id) && vb.contains([x.lat, x.lon]))
+    L.circleMarker([x.lat, x.lon], {radius: 2.5, stroke: false, fillColor: GREY, fillOpacity: 0.6, interactive: false}).addTo(CMAP); });
+  cl.slice().sort((a, b) => a.m - b.m).forEach(x => {
+    const bg = !NNDRES.byId[x.id].trig;
+    L.circleMarker([x.lat, x.lon], {radius: 2.5 + 1.6 * Math.max(+x.m, 0), color: "#1d2327", weight: 0.6, fillColor: bg ? C1 : C2, fillOpacity: 0.85})
+      .bindTooltip(`${kst(x.t)} KST, M ${fmt(x.m)}`).on("click", () => showDetail(x.id, true)).addTo(CMAP); });
+  L.marker([e.lat, e.lon], {icon: starIcon(22), interactive: false, zIndexOffset: 1000}).addTo(CMAP);
+  // time-magnitude
+  try { await ensurePlotly(); } catch (err) { document.getElementById("c-tm").textContent = "Could not load the plotting library."; return; }
+  if (SEL_ID !== e.id) return;
+  const fg = getComputedStyle(document.documentElement).getPropertyValue("--fg").trim(), bgc = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+  const tr = (list, name, color) => ({x: list.map(x => kst(x.t)), y: list.map(x => +x.m), customdata: list.map(x => x.id), name, type: list.length > 1500 ? "scattergl" : "scatter",
+    mode: "markers", text: list.map(x => `${kst(x.t)} KST, M ${fmt(x.m)}<br>${esc(x.place)}`), hovertemplate: "%{text}<extra></extra>",
+    marker: {size: 6, color, line: {color: "#1d2327", width: 0.4}}});
+  const data = [tr(cl.filter(x => !NNDRES.byId[x.id].trig), "Background", C1), tr(cl.filter(x => NNDRES.byId[x.id].trig), "Triggered", C2),
+    {x: [kst(e.t)], y: [+e.m], type: cl.length > 1500 ? "scattergl" : "scatter", mode: "markers", name: "This event", hoverinfo: "skip",
+     marker: {symbol: "star", size: 15, color: fg, line: {color: bgc, width: 1}}}];
+  const L2 = layout(null, "Time (KST)", "KMA ML");
+  L2.margin.l = 46; L2.xaxis.type = "date";
+  plot("c-tm", data, L2); clickToDetail("c-tm");
 }
 
 // ---------------------------------------------------------------- statistics (Plotly, loaded when the figure is in view)
@@ -425,7 +482,7 @@ function scheduleStats() { if (!STATS_ON) return; clearTimeout(STATS_TIMER); STA
 new IntersectionObserver(async (entries, obs) => {
   if (!entries.some(x => x.isIntersecting)) return;
   obs.disconnect();
-  try { await loadScript(PLOTLY_URL); } catch (err) { document.getElementById("p-fmd").textContent = "Could not load the plotting library."; return; }
+  try { await ensurePlotly(); } catch (err) { document.getElementById("p-fmd").textContent = "Could not load the plotting library."; return; }
   STATS_ON = true; renderStats();
 }, {rootMargin: "200px"}).observe(document.getElementById("statsec"));
 
@@ -437,11 +494,11 @@ function layout(letter, xt, yt) {
     font: {family: '"Helvetica Neue", Helvetica, Arial, sans-serif', size: 12, color: fg},
     xaxis: ax(xt), yaxis: ax(yt), hovermode: "closest", showlegend: true,
     legend: {orientation: "h", x: 1, xanchor: "right", y: 1, yanchor: "bottom", bgcolor: "rgba(0,0,0,0)", font: {size: 12}},
-    annotations: [{text: `(${letter})`, xref: "paper", yref: "paper", x: 0, y: 1, xanchor: "left", yanchor: "bottom", yshift: 3,
-                   showarrow: false, font: {size: 13}}]};
+    annotations: letter ? [{text: `(${letter})`, xref: "paper", yref: "paper", x: 0, y: 1, xanchor: "left", yanchor: "bottom", yshift: 3,
+                   showarrow: false, font: {size: 13}}] : []};
 }
 function note(text, x, y, xa, ya, color) {      // a short result printed inside a panel
-  return {text, xref: "paper", yref: "paper", x, y, xanchor: xa, yanchor: ya, showarrow: false, align: xa, font: {size: 11.5, color}};
+  return {text, xref: "x domain", yref: "y domain", x, y, xanchor: xa, yanchor: ya, showarrow: false, align: xa, font: {size: 11.5, color}};
 }
 const PCFG = {displaylogo: false, responsive: true, modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d"]};
 function plotEmpty(id, msg) { Plotly.purge(id); const el = document.getElementById(id); el._clickBound = false;
@@ -449,7 +506,7 @@ function plotEmpty(id, msg) { Plotly.purge(id); const el = document.getElementBy
 function plot(id, data, lay) { const el = document.getElementById(id); if (!el.classList.contains("js-plotly-plot")) el.innerHTML = "";
   Plotly.react(id, data, lay, PCFG).then(() => alignLetter(el)); }
 function alignLetter(el) {                 // panel letter's left edge on the y-axis label's left edge
-  const yt = el.querySelector(".g-ytitle"), fl = el._fullLayout; if (!yt || !fl) return;
+  const yt = el.querySelector(".g-ytitle"), fl = el._fullLayout; if (!yt || !fl || !fl.annotations.length || !/^\(/.test(fl.annotations[0].text)) return;
   const dx = yt.getBoundingClientRect().left - (el.getBoundingClientRect().left + fl._size.l);
   if (Math.abs(dx - (fl.annotations[0].xshift || 0)) > 0.5) Plotly.relayout(el, {"annotations[0].xshift": dx});
 }
@@ -535,16 +592,17 @@ function renderMlMw() {
   const lo = Math.floor(Math.min(...x, ...y) * 2) / 2 - 0.25, hi = Math.ceil(Math.max(...x, ...y) * 2) / 2 + 0.25;
   const xs = Array.from({length: 61}, (_, i) => lo + (hi - lo) * i / 60), q = (c, m) => c[0] + c[1] * (m - 2) + c[2] * (m - 2) ** 2;
   const fit = quadFit50(x, y), sgn = v => (v < 0 ? " − " : " + ") + Math.abs(v).toFixed(3);
+  const ty = ev.length > 1500 ? "scattergl" : "scatter";        // WebGL points would cover SVG lines
+  const L = layout("c", "ML", "Mw"), L0 = L.font.color;
   const data = [
     {x, y, customdata: ev.map(e => e.id), text: ev.map(e => `${kst(e.t)} KST<br>${esc(e.place)}<br>ML ${fmt(e.ml, 2)}, Mw ${fmt(e.mw, 2)}`),
-     hovertemplate: "%{text}<extra></extra>", type: ev.length > 1500 ? "scattergl" : "scatter", mode: "markers", showlegend: false,
-     marker: {size: 5, color: GREY, opacity: 0.6}},
-    {x: [lo, hi], y: [lo, hi], type: "scatter", mode: "lines", name: "1:1", line: {color: GREY, width: 1, dash: "dot"}, hoverinfo: "skip"},
-    {x: xs, y: xs.map(m => q(STUDY_QUAD, m)), type: "scatter", mode: "lines", name: "Study", line: {color: C1, width: 1.6, dash: "dash"}, hoverinfo: "skip"}];
-  const L = layout("c", "ML", "Mw");
+     hovertemplate: "%{text}<extra></extra>", type: ty, mode: "markers", showlegend: false,
+     marker: {size: 5, color: GREY, opacity: 0.45}},
+    {x: [lo, hi], y: [lo, hi], type: ty, mode: "lines", name: "1:1", line: {color: L0, width: 1, dash: "dot"}, hoverinfo: "skip"},
+    {x: xs, y: xs.map(m => q(STUDY_QUAD, m)), type: ty, mode: "lines", name: "Study", line: {color: C1, width: 2, dash: "dash"}, hoverinfo: "skip"}];
   if (fit) { const xr = xs.filter(m => m >= Math.min(...x) && m <= Math.max(...x));
-    data.push({x: xr, y: xr.map(m => q(fit.coef, m)), type: "scatter", mode: "lines", name: "Fit", line: {color: C2, width: 1.8}, hoverinfo: "skip"});
-    L.annotations.push(note(`Mw = ${fit.coef[0].toFixed(3)}${sgn(fit.coef[1])}u${sgn(fit.coef[2])}u², u = ML − 2`, 0.98, 0.03, "right", "bottom", C2)); }
+    data.push({x: xr, y: xr.map(m => q(fit.coef, m)), type: ty, mode: "lines", name: "Fit", line: {color: C2, width: 2.2}, hoverinfo: "skip"});
+    L.annotations.push(note(`Mw = ${fit.coef[0].toFixed(3)}${sgn(fit.coef[1])}u${sgn(fit.coef[2])}u²<br>u = ML − 2`, 0.04, 0.96, "left", "top", C2)); }
   L.xaxis.range = [lo, hi]; L.yaxis.range = [lo, hi]; L.yaxis.scaleanchor = "x"; L.xaxis.constrain = "domain"; L.yaxis.constrain = "domain";
   plot("p-mlmw", data, L); clickToDetail("p-mlmw");
 }
@@ -618,17 +676,19 @@ function startNnd() {
     ev.forEach((x, i) => { if (par[i] < 0) { byId[x.e.id] = {trig: false}; return; }
       const p = ev[par[i]].e, mp = +p.m;
       const r = {lT: Math.log10(dts[i]) - NND.q * b * mp, lR: NND.D * Math.log10(Rk[i]) - (1 - NND.q) * b * mp,
-                 R: Rk[i], dt: dts[i], pm: mp, trig: eta[i] < 10 ** gm.log0 && Rk[i] <= NND.linkKm};
+                 R: Rk[i], dt: dts[i], pm: mp, parent: p.id, trig: eta[i] < 10 ** gm.log0 && Rk[i] <= NND.linkKm};
       byId[x.e.id] = r; if (isFinite(r.lT) && isFinite(r.lR)) pts.push(r); });
     const pc = (a, f) => { const s = a.slice().sort((p, q) => p - q); return s[Math.floor(f * (s.length - 1))]; };
     const box = [Math.floor(pc(pts.map(r => r.lT), 0.005)), Math.ceil(pc(pts.map(r => r.lT), 0.995)),
                  Math.floor(pc(pts.map(r => r.lR), 0.005)), Math.ceil(pc(pts.map(r => r.lR), 0.995))];
-    NNDRES = {byId, b, mc: g.mc, gm, n: ev.length, box};
-    NNDRES.all = nndGrid(pts);
+    const root = {}, members = {};          // a triggered event joins its parent's cluster (parents come first in time)
+    ev.forEach(x => { const r = byId[x.e.id], k = r.trig ? root[r.parent] : x.e.id; root[x.e.id] = k; (members[k] = members[k] || []).push(x.e.id); });
+    NNDRES = {byId, b, mc: g.mc, gm, n: ev.length, box, root, members};
     wk.terminate();
     document.querySelectorAll(".nnd-b").forEach(x => x.textContent = b.toFixed(2));
     document.querySelectorAll(".nnd-eta0").forEach(x => x.textContent = gm.log0.toFixed(2));
     refreshPopup(); scheduleStats();
+    if (SEL_ID) { const e = EV.find(x => x.id === SEL_ID); if (e && e.ok) drawCluster(e); }
   };
   wk.postMessage({t, lat, lon, w, D: NND.D, rmax: NND.rmaxKm, floor: NND.floorKm}, [t.buffer, lat.buffer, lon.buffer, w.buffer]);
 }
@@ -636,41 +696,12 @@ function nndText(e) {                       // one line for the popup
   if (!e.ok || e.m === null) return "–";
   if (!NNDRES) return '<span class="muted">computing…</span>';
   const r = NNDRES.byId[e.id]; if (!r) return "–";
-  if (r.lT === undefined) return "background (no earlier event within 500 km)";
+  if (!r.trig) { const n = (NNDRES.members[e.id] || []).length; return "background" + (n > 1 ? `, first of a cluster of ${n}` : ""); }
   const d = r.dt * 365.25, when = d < 1 ? `${fmt(d * 24, 1)} h` : `${fmt(d, d < 10 ? 1 : 0)} days`;
-  return `<b>${r.trig ? "triggered" : "background"}</b>; nearest earlier event M ${fmt(r.pm)}, ${fmt(r.R, 1)} km, ${when} before`;
-}
-// Small 2-D histogram of all located events with the event as a star (drawn on a canvas in the popup).
-function drawNndMini(canvas, e) {
-  const R = NNDRES, r = R && R.byId[e.id]; if (!R || !canvas) return;
-  const W = canvas.width = 230, H = canvas.height = 150, ml = 30, mb = 24, mt = 4, mr = 6, pw = W - ml - mr, ph = H - mt - mb;
-  const c = canvas.getContext("2d"), {z} = R.all, nx = z[0].length, ny = z.length;
-  const X = v => ml + (v - R.box[0]) / (R.box[1] - R.box[0]) * pw, Y = v => mt + ph - (v - R.box[2]) / (R.box[3] - R.box[2]) * ph;
-  let zmax = 1; z.forEach(row => row.forEach(v => { if (v > zmax) zmax = v; }));
-  const col = f => { const a = [219, 233, 244], m = [106, 166, 210], b = [11, 58, 99];
-    const [p, q, t] = f < 0.35 ? [a, m, f / 0.35] : [m, b, (f - 0.35) / 0.65]; return `rgb(${p.map((v, i) => Math.round(v + (q[i] - v) * t)).join(",")})`; };
-  c.clearRect(0, 0, W, H);
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (z[j][i]) {
-    c.fillStyle = col(z[j][i] / zmax); const x0 = ml + i / nx * pw, y0 = mt + ph - (j + 1) / ny * ph;
-    c.fillRect(x0, y0, pw / nx + 0.5, ph / ny + 0.5); }
-  c.save(); c.beginPath(); c.rect(ml, mt, pw, ph); c.clip();
-  c.strokeStyle = "#1d2327"; c.lineWidth = 1; c.setLineDash([4, 3]); c.beginPath();
-  c.moveTo(X(R.box[0]), Y(R.gm.log0 - R.box[0])); c.lineTo(X(R.box[1]), Y(R.gm.log0 - R.box[1])); c.stroke(); c.setLineDash([]);
-  if (r && r.lT !== undefined) {
-    const sx = X(Math.min(Math.max(r.lT, R.box[0]), R.box[1])), sy = Y(Math.min(Math.max(r.lR, R.box[2]), R.box[3]));
-    c.beginPath(); for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? 3.4 : 8; c.lineTo(sx + rr * Math.cos(a), sy + rr * Math.sin(a)); }
-    c.closePath(); c.fillStyle = C2; c.fill(); c.strokeStyle = "#1d2327"; c.lineWidth = 0.8; c.stroke(); }
-  c.restore();
-  c.strokeStyle = "#1d2327"; c.lineWidth = 1; c.strokeRect(ml + 0.5, mt + 0.5, pw, ph);
-  c.fillStyle = "#1d2327"; c.font = '10px "Helvetica Neue", Helvetica, Arial, sans-serif'; c.textAlign = "center";
-  for (let v = Math.ceil(R.box[0] / 2) * 2; v <= R.box[1]; v += 2) c.fillText(String(v).replace("-", "−"), X(v), H - mb + 12);
-  c.fillText("log₁₀ T", ml + pw / 2, H - 2); c.textAlign = "right";
-  for (let v = Math.ceil(R.box[2] / 2) * 2; v <= R.box[3]; v += 2) c.fillText(String(v).replace("-", "−"), ml - 3, Y(v) + 3);
-  c.save(); c.translate(9, mt + ph / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.fillText("log₁₀ R", 0, 0); c.restore();
+  return `triggered by an M ${fmt(r.pm)} event ${fmt(r.R, 1)} km away, ${when} earlier`;
 }
 function refreshPopup() {
-  const pop = map._popup; if (!pop || !map.hasLayer(pop) || !pop._ev) return;
-  pop.update(); drawNndMini(pop.getElement() && pop.getElement().querySelector("canvas.nndmini"), pop._ev);
+  const pop = map._popup; if (pop && map.hasLayer(pop) && pop._ev) pop.update();
 }
 function renderNnd() {
   if (!NNDRES) return plotEmpty("p-nnd", "Computing nearest-neighbour distances…");
@@ -693,7 +724,8 @@ function renderNnd() {
 function starTrace() {
   const r = SEL_ID && NNDRES && NNDRES.byId[SEL_ID], ok = r && r.lT !== undefined;
   return {x: ok ? [r.lT] : [], y: ok ? [r.lR] : [], type: "scatter", mode: "markers", name: "Opened event", showlegend: !!ok,
-          marker: {symbol: "star", size: 15, color: C2, line: {color: "#1d2327", width: 0.8}}, hoverinfo: "skip"};
+          marker: {symbol: "star", size: 15, color: getComputedStyle(document.documentElement).getPropertyValue("--fg").trim(),
+                   line: {color: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(), width: 1}}, hoverinfo: "skip"};
 }
 function markNnd() {                         // move the star without redrawing the histogram
   const el = document.getElementById("p-nnd");
@@ -770,8 +802,6 @@ map.on("click", ev => {
       + `<br><span class="muted">${esc(cls ? cls.label : "")} · KIGAM 1:250,000</span>`;
   L.popup().setLatLng(ev.latlng).setContent(html).openOn(map);
 });
-
-map.on("popupopen", ev => { const e = ev.popup._ev; if (e) drawNndMini(ev.popup.getElement().querySelector("canvas.nndmini"), e); });
 
 // ---------------------------------------------------------------- controls
 document.querySelectorAll("#period button").forEach(b => b.addEventListener("click", () => { F.period = b.dataset.p; syncControls(); apply(true); }));
