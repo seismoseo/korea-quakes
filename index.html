@@ -76,6 +76,7 @@ table.ev th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
 .cmp h4 { margin: 0 0 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
 .res-pos { color: var(--bad); } .res-neg { color: var(--accent); } .unused { color: var(--muted); text-decoration: line-through; }
 .method p, .method li { max-width: 860px; }
+.evhead { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
 .method ol { padding-left: 20px; }
 .fig { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 22px; }
 @media (max-width: 760px) { .fig { grid-template-columns: 1fr; } }
@@ -146,7 +147,7 @@ class="nnd-eta0">…</span>, where a two-Gaussian mixture of log<sub>10</sub>&nb
 10&nbsp;km. Star: the event opened on the map. The map's Background and Triggered switch uses these classes.</p>
 </section>
 
-<h2>Events</h2>
+<div class="evhead"><h2>Events</h2><button class="reset" id="dl">Download these events (CSV)</button></div>
 <div class="tablewrap">
 <table class="ev" id="evtable">
   <thead><tr><th>Time (KST)</th><th>M (KMA)</th><th>ML, ours</th><th>Mw, ours</th><th>Region (KMA)</th><th>Depth, ours</th><th>Depth, KMA</th>
@@ -184,7 +185,7 @@ class="nnd-eta0">…</span>, where a two-Gaussian mixture of log<sub>10</sub>&nb
 </ol>
 <p>All steps run in <a href="https://github.com/seismoseo/PocketQuake">PocketQuake</a> (open source). Every number on
 this page, down to each station's residual, is in <a href="data/catalog/index.json">data/</a>: one catalog file per
-year (<code>data/catalog/YYYY.json</code>, also as CSV in <code>data/csv/</code>) and one file per event
+year (<code>data/catalog/YYYY.json</code>, also as CSV: <span id="csvlinks"></span>) and one file per event
 (<code>data/events/YYYY/&lt;id&gt;.json</code>).</p>
 <p>The geological map is KIGAM's 1:250,000 map, simplified to about 100&nbsp;m, with its units grouped by age and rock
 type; a unit's own name and age are shown on click.</p>
@@ -395,6 +396,27 @@ function apply(fit) {
     if (b.length > 1) map.fitBounds(b, {padding: [30, 30], maxZoom: 10}); else if (b.length === 1) map.setView(b[0], 10); }
 }
 
+// ---------------------------------------------------------------- download of the selected events
+const CSV_COLS = [["event_id", e => e.id], ["kma_origin_utc", e => e.t], ["status", e => e.ok ? "located" : (STATUS[e.st] || e.st)],
+  ["source", e => e.src === "L" ? "live" : "batch"], ["kma_ml", e => e.m], ["kma_lat", e => e.klat], ["kma_lon", e => e.klon],
+  ["kma_depth_km", e => e.kdep], ["kma_region", e => e.place], ["lat", e => e.lat], ["lon", e => e.lon], ["depth_km", e => e.dep],
+  ["depth95_km", e => e.d95], ["ellipse95_major_km", e => e.ea], ["ellipse95_minor_km", e => e.eb], ["ellipse95_azimuth_deg", e => e.eaz],
+  ["n_stations", e => e.nsta], ["n_p", e => e.np], ["n_s", e => e.ns], ["gap_deg", e => e.gap], ["rms_s", e => e.rms],
+  ["nearest_station_km", e => e.near], ["shift_from_kma_km", e => e.shift], ["ml", e => e.ml], ["ml_grade", e => e.mlg],
+  ["mw", e => e.mw], ["mw_grade", e => e.mwg],
+  ["nnd_class", e => { const c = nndClass(e); return c === "trig" ? "triggered" : c ? "background" : null; }],
+  ["nnd_parent_id", e => { const r = NNDRES && NNDRES.byId[e.id]; return r && r.parent; }],
+  ["cluster_first_event_id", e => NNDRES && NNDRES.root[e.id]]];
+function downloadCsv() {
+  const q = v => v === null || v === undefined ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+  const lines = [CSV_COLS.map(c => c[0]).join(",")].concat(SHOWN.map(e => CSV_COLS.map(c => q(c[1](e))).join(",")));
+  const blob = new Blob(["\ufeff" + lines.join("\n") + "\n"], {type: "text/csv;charset=utf-8"});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = `korea_quakes_${new Date().toISOString().slice(0, 10)}_${SHOWN.length}_events.csv`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+document.getElementById("dl").addEventListener("click", downloadCsv);
+
 // ---------------------------------------------------------------- details (fetched on click)
 async function showDetail(id, zoom) {
   const e = EV.find(x => x.id === id); if (!e) return;
@@ -427,7 +449,7 @@ async function showDetail(id, zoom) {
     + `RMS residual ${fmt(d.rms_s, 2)} s; shift from KMA ${fmt(d.shift_from_kma_km, 2)} km</div>`
     + `<div><h4>Magnitudes (ours)</h4>`
     + (d.ml !== null && d.ml !== undefined ? `ML ${fmt(d.ml, 2)} (95 %: ${fmt(d.ml_lo, 2)}–${fmt(d.ml_hi, 2)}), grade ${esc(d.ml_grade)}, ${d.ml_n} sites<br>`
-       : (d.magnitude_status ? `ML not determined (${d.ml_n ?? 0} sites)<br>` : `ML not yet computed<br>`))
+       : (d.magnitude_status ? `ML not determined: ${d.ml_n ?? 0} site${d.ml_n === 1 ? "" : "s"} at 10–100 km with S above 3 × the noise on both horizontals (3 needed)<br>` : `ML not yet computed<br>`))
     + (d.mw !== null && d.mw !== undefined ? `Mw ${fmt(d.mw, 2)} (95 %: ${fmt(d.mw_lo, 2)}–${fmt(d.mw_hi, 2)}), grade ${esc(d.mw_grade)}, ${d.mw_n} sites; M0 ${(+d.m0_Nm).toExponential(2)} N·m`
        : (d.magnitude_status ? `Mw not determined` + (d.mw_grade ? ` (grade ${esc(d.mw_grade)}: ${esc(reasonText(d.mw_reasons))})` : "") : `Mw not yet computed`))
     + `<br>KMA ML ${fmt(d.kma_mag)}</div></div>`
@@ -859,6 +881,7 @@ async function loadCatalog(first) {
   const ev = []; for (const p of parts) for (const r of p.rows) ev.push(toObj(p.fields, r));
   ev.sort((a, b) => b.ms - a.ms);
   INDEX = idx; EV = ev;
+  document.getElementById("csvlinks").innerHTML = Object.keys(idx.years).sort().map(y => `<a href="data/csv/${y}.csv">${y}</a>`).join(" · ");
   document.getElementById("updated").textContent = "Data updated " + kst(idx.generated_utc.replace("Z", "")) + " KST";
   apply(first);
   startNnd();

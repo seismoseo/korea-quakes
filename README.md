@@ -13,6 +13,9 @@ Two location runs with the same programs: a batch for 2010 to mid-December 2026 
 KG stations, pick weights by distance) and the live service from 2026-12-16 (NECIS event files, KS stations, pick
 weights by probability), which reads KMA's list every hour.
 
+Download: the page's *Download these events (CSV)* button saves the selected events with named columns and each
+event's nearest-neighbour class, parent and cluster; the yearly CSV files are linked in the page's notes.
+
 Data: `data/catalog/index.json` (years, sources), `data/catalog/YYYY.json` (one compact row per event; field names in
 the file), `data/csv/YYYY.csv` (the same rows as CSV), `data/events/YYYY/<id>.json` (each event's fit, uncertainties,
 magnitudes and every phase with its residual and weight). Times in UTC; KMA's region names as KMA gives them.
