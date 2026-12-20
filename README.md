@@ -17,17 +17,17 @@ Data: `data/catalog/index.json` (years, sources), `data/catalog/YYYY.json` (one 
 the file), `data/csv/YYYY.csv` (the same rows as CSV), `data/events/YYYY/<id>.json` (each event's fit, uncertainties,
 magnitudes and every phase with its residual and weight). Times in UTC; KMA's region names as KMA gives them.
 
-The map's filters (period, magnitude type and range, depth range, and an option to hide events whose 95 % ellipse is
-larger than a limit) are kept in the address, so a filtered view can be shared as a link, e.g. `#period=all&mmin=4` or
-`#period=all&poor=1&eh=5`.
+The map's filters (period, magnitude type and range, depth range, and the largest 95 % ellipse shown) are kept in the
+address, so a filtered view can be shared as a link, e.g. `#period=all&mmin=4` or `#period=all&eh=5`.
 
-Statistics: below the map, four plots follow the filters: the frequency–magnitude distribution (Mc by maximum
-curvature + 0.2, Aki–Utsu b), our depths beside KMA's, Mw against ML from our magnitudes (with a quadratic fitted by
-the Korean Mw–ML study's 50-bin median method, and that study's curve), and Zaliapin & Ben-Zion nearest-neighbour
-distances, each event marked background or triggered. The nearest neighbours are computed in the browser over all
-located events, with the settings of `kma_absolute_location/nnd.py` (KMA ML, fractal dimension 1.6, 500 km search,
-0.05 km floor, η₀ where a two-Gaussian mixture on log₁₀ η crosses, triggering links up to 10 km); they were checked
-against that module (same neighbour for every event).
+Statistics: below the map, four plots follow the filters: the frequency–magnitude distributions of our ML and Mw (Mc by
+maximum curvature + 0.2, Aki–Utsu b), our depths beside KMA's, Mw against ML (a quadratic fitted by the Korean Mw–ML
+study's 50-bin median method, and that study's curve), and a 2-D histogram of Zaliapin & Ben-Zion nearest-neighbour
+distances. The nearest neighbours are computed in the browser as soon as the catalog loads, over all located events,
+with the settings of `kma_absolute_location/nnd.py` (KMA ML, fractal dimension 1.6, 500 km search, 0.05 km floor, η₀
+where a two-Gaussian mixture on log₁₀ η crosses, triggering links up to 10 km); they were checked against that module
+(same neighbour for every event). An event's popup on the map says whether it is background or triggered and marks it
+on the histogram of all located events.
 
 Geology: the map's *Geology* switch shows KIGAM's 1:250,000 digital geological map of Korea
 ([doi:10.22747/data.20231227.5375](https://doi.org/10.22747/data.20231227.5375)), simplified to about 100 m and grouped
