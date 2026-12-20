@@ -446,7 +446,13 @@ function note(text, x, y, xa, ya, color) {      // a short result printed inside
 const PCFG = {displaylogo: false, responsive: true, modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d"]};
 function plotEmpty(id, msg) { Plotly.purge(id); const el = document.getElementById(id); el._clickBound = false;
   el.innerHTML = `<p class="muted" style="padding:40px 10px">${msg}</p>`; }
-function plot(id, data, lay) { const el = document.getElementById(id); if (!el.classList.contains("js-plotly-plot")) el.innerHTML = ""; Plotly.react(id, data, lay, PCFG); }
+function plot(id, data, lay) { const el = document.getElementById(id); if (!el.classList.contains("js-plotly-plot")) el.innerHTML = "";
+  Plotly.react(id, data, lay, PCFG).then(() => alignLetter(el)); }
+function alignLetter(el) {                 // panel letter's left edge on the y-axis label's left edge
+  const yt = el.querySelector(".g-ytitle"), fl = el._fullLayout; if (!yt || !fl) return;
+  const dx = yt.getBoundingClientRect().left - (el.getBoundingClientRect().left + fl._size.l);
+  if (Math.abs(dx - (fl.annotations[0].xshift || 0)) > 0.5) Plotly.relayout(el, {"annotations[0].xshift": dx});
+}
 function clickToDetail(id) { const el = document.getElementById(id); if (el._clickBound) return; el._clickBound = true;
   el.on("plotly_click", ev => { const p = ev.points && ev.points[0]; if (p && p.customdata) showDetail(String(p.customdata), true); }); }
 
