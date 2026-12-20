@@ -51,6 +51,12 @@ input[type=number] { width: 70px; }
 .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; border: 1px solid #333; }
 .legend .sq { border-radius: 0; background: transparent; border: 1.5px solid var(--kma); }
 .leaflet-popup-content { font-size: 13px; line-height: 1.45; }
+.basetoggle { background: var(--bg); box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.geolegend { max-height: 46vh; overflow-y: auto; max-width: 270px; }
+.geolegend summary { cursor: pointer; }
+.geolegend i.sw { width: 13px; height: 10px; margin-right: 6px; border-radius: 2px; border: 1px solid #8a969c; }
+.geolegend i.fl { width: 18px; height: 0; margin: 0 5px 0 0; vertical-align: 3px; border: 0; border-radius: 0; border-top: 1.6px solid #1d1d1f; }
+.geolegend .fl.dash { border-top-style: dashed; margin-left: 6px; }
 .leaflet-popup-content table td { padding: 0 6px 0 0; }
 h2 { font-size: 18px; margin: 26px 0 8px; font-weight: 650; }
 table.ev { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
@@ -160,6 +166,10 @@ footer { color: var(--muted); font-size: 13px; padding: 24px 0 40px; border-top:
 this page, down to each station's residual, is in <a href="data/catalog/index.json">data/</a>: one catalog file per
 year (<code>data/catalog/YYYY.json</code>, also as CSV in <code>data/csv/</code>) and one file per event
 (<code>data/events/YYYY/&lt;id&gt;.json</code>).</p>
+<p><b>Geology.</b> The <em>Geology</em> switch on the map shows KIGAM's 1:250,000 geological map: its rock units grouped
+by age and rock type (the grouping and colours are this page's; click a unit for KIGAM's own name and age) and its
+mapped faults. Lines are drawn to about 100&nbsp;m, the precision of a 1:250,000 map. The map joins 13 sheets
+compiled between 1995 and 2002. A surface unit says nothing by itself about the rock at an earthquake's depth.</p>
 <h2>Why</h2>
 <p>KMA's list gives epicentres to 0.01&deg; (about 1&nbsp;km) and depths in whole kilometres, without the stations,
 picks or uncertainties behind them. Here each location can be checked: which stations recorded the event, how well
@@ -179,7 +189,10 @@ each arrival fits, and how large the uncertainty is.</p>
 
 <footer>
   <span id="updated"></span> &middot; Maintained by <a href="https://seismoseo.github.io/">Minseong Seo</a>.
-  Waveforms and the event list: KMA (NECIS) and KIGAM. Map data &copy; OpenStreetMap contributors.
+  Waveforms and the event list: KMA (NECIS) and KIGAM. Map data &copy; OpenStreetMap contributors. Geological map:
+  KIGAM, 1:250,000 digital geological map of Korea (<a href="https://doi.org/10.22747/data.20231227.5375">doi:10.22747/data.20231227.5375</a>),
+  <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a>, simplified and re-coloured for this page
+  (<a href="geology/LICENSE.md">details</a>).
 </footer>
 </div>
 
@@ -216,7 +229,7 @@ function median(a) { const s = a.filter(x => x !== null && x !== undefined).map(
 
 // ---------------------------------------------------------------- map
 const map = L.map("map", {preferCanvas: true}).setView([36.3, 127.8], 7);
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
   {maxZoom: 15, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
 const layer = L.layerGroup().addTo(map), extra = L.layerGroup().addTo(map), selLayer = L.layerGroup().addTo(map);
 const legend = L.control({position: "bottomright"});
@@ -233,8 +246,8 @@ function toObj(fields, r) { const o = {}; fields.forEach((f, i) => o[f] = r[i]);
 
 // ---------------------------------------------------------------- filters (kept in the address: shareable)
 const DEFAULTS = {period: "30d", from: "", to: "", mtype: "m", mmin: "", mmax: "", dmin: "", dmax: "", fail: false,
-                  poor: false, eh: "5"};
-const BOOLS = ["fail", "poor"];
+                  poor: false, eh: "5", geo: false};
+const BOOLS = ["fail", "poor", "geo"];
 const F = {...DEFAULTS};
 function readHash() {
   const h = new URLSearchParams(location.hash.slice(1));
@@ -302,7 +315,7 @@ function draw() {
     let m;
     if (e.ok) {
       if (detailed) drawExtra(e, extra);
-      m = L.circleMarker([e.lat, e.lon], {radius: 3 + 2.2 * Math.max(e.m || 0, 0), color: "#222", weight: 0.8,
+      m = L.circleMarker([e.lat, e.lon], {radius: 3 + 2.2 * Math.max(e.m || 0, 0), color: "#222", weight: F.geo ? 1.5 : 0.8,
         fillColor: depthColor(e.dep), fillOpacity: 0.85});
     } else if (e.klat !== null) {
       m = L.circleMarker([e.klat, e.klon], {radius: 4, color: "#6b7780", weight: 1.2, fill: false, dashArray: "2 2"});
@@ -383,6 +396,71 @@ async function showDetail(id, zoom) {
     + `<p class="muted">Residual = observed minus computed arrival time. Weight 0 (struck through): not used.</p>`;
 }
 
+// ---------------------------------------------------------------- geology layer (KIGAM 1:250,000; loaded when first shown)
+map.createPane("geology").style.zIndex = 350;          // below the earthquakes (overlay pane, 400)
+map.createPane("faults").style.zIndex = 360;
+const GEO_ATTR = 'Geology: <a href="https://doi.org/10.22747/data.20231227.5375">KIGAM 1:250,000</a>, '
+  + '<a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a>, simplified and re-coloured';
+let GEO = null, GEO_LOADING = null;
+const geoLegend = L.control({position: "bottomleft"});
+geoLegend.onAdd = () => {
+  const d = L.DomUtil.create("div", "legend geolegend");
+  L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d);
+  d.innerHTML = '<details' + (window.innerWidth > 700 ? ' open' : '') + '><summary><b>Geology</b> (KIGAM 1:250,000)</summary>'
+    + GEO.legend.classes.filter(c => c.key !== "water").map(c => `<div><i class="sw" style="background:${c.color}"></i>${esc(c.label)}</div>`).join("")
+    + '<div><i class="fl"></i>Fault<i class="fl dash"></i>inferred</div><span class="muted">Click a unit for its name and age.</span></details>';
+  return d; };
+const baseToggle = L.control({position: "topright"});
+baseToggle.onAdd = () => {
+  const d = L.DomUtil.create("div", "seg basetoggle");
+  d.innerHTML = '<button data-g="0">Map</button><button data-g="1">Geology</button>';
+  L.DomEvent.disableClickPropagation(d);
+  d.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { F.geo = b.dataset.g === "1"; writeHash(); showGeology(); }));
+  return d; };
+baseToggle.addTo(map);
+async function loadGeology() {
+  const [lit, flt, leg] = await Promise.all(["litho", "faults", "legend"].map(n => fetch(`geology/${n}.json`).then(r => r.json())));
+  const color = Object.fromEntries(leg.classes.map(c => [c.key, c.color]));
+  const litho = L.geoJSON(lit, {pane: "geology", renderer: L.canvas({pane: "geology"}), interactive: false, attribution: GEO_ATTR,
+    style: f => ({fillColor: color[leg.units[f.properties.k].c] || "#cccccc", fillOpacity: 0.78, color: "#8a969c", weight: 0.35, opacity: 0.7})});
+  const faults = L.geoJSON(flt, {pane: "faults", renderer: L.canvas({pane: "faults"}), interactive: false,
+    style: f => ({color: "#1d1d1f", weight: f.properties.t === "thrust" ? 1.7 : 1.1, dashArray: f.properties.t === "inferred fault" ? "4 3" : null})});
+  return {litho, faults, legend: leg, color};
+}
+async function showGeology() {
+  document.querySelectorAll(".basetoggle button").forEach(b => b.classList.toggle("on", (b.dataset.g === "1") === F.geo));
+  if (F.geo && !GEO) {
+    try { GEO = await (GEO_LOADING ||= loadGeology()); }
+    catch (err) { GEO_LOADING = null; F.geo = false; writeHash(); showGeology(); alert("Could not load the geological map."); return; }
+  }
+  if (!GEO) return;
+  const on = map.hasLayer(GEO.litho);
+  if (F.geo && !on) { GEO.litho.addTo(map); GEO.faults.addTo(map); geoLegend.addTo(map); osm.setOpacity(0.35); }
+  if (!F.geo && on) { map.removeLayer(GEO.litho); map.removeLayer(GEO.faults); geoLegend.remove(); osm.setOpacity(1); }
+  if (F.geo !== on && EV.length) draw();               // thicker earthquake outlines over the geology
+}
+// The earthquakes' canvas lies above the geology, so a click on a unit is found here: the polygon containing the point.
+function inRings(ll, latlngs) {                       // even-odd rule over all rings (holes and multi-parts included)
+  let inside = false;
+  const walk = a => { if (!a.length) return; if (a[0] instanceof L.LatLng) {
+      for (let i = 0, j = a.length - 1; i < a.length; j = i++) {
+        const xi = a[i].lng, yi = a[i].lat, xj = a[j].lng, yj = a[j].lat;
+        if ((yi > ll.lat) !== (yj > ll.lat) && ll.lng < (xj - xi) * (ll.lat - yi) / (yj - yi) + xi) inside = !inside; }
+    } else a.forEach(walk); };
+  walk(latlngs); return inside;
+}
+map.on("click", ev => {
+  if (ev.sourceTarget !== map || !F.geo || !GEO || !map.hasLayer(GEO.litho)) return;   // not when an earthquake was clicked
+  let hit = null;
+  GEO.litho.eachLayer(l => { if (!hit && l.getBounds().contains(ev.latlng) && inRings(ev.latlng, l.getLatLngs())) hit = l; });
+  if (!hit) return;
+  const u = GEO.legend.units[hit.feature.properties.k], cls = GEO.legend.classes.find(c => c.key === u.c);
+  const html = u.c === "water" ? "No mapped unit (sea or lake)"
+    : `<b>${esc(u.code)}</b> ${esc(u.name)}<br>Rock: ${esc(u.rock || "–")}<br>Age: ${esc(u.age)}${u.age_en ? " (" + esc(u.age_en) + ")" : ""}`
+      + `<br><span class="muted">${esc(cls ? cls.label : "")} · KIGAM 1:250,000</span>`;
+  L.popup().setLatLng(ev.latlng).setContent(html).openOn(map);
+});
+
 // ---------------------------------------------------------------- controls
 document.querySelectorAll("#period button").forEach(b => b.addEventListener("click", () => { F.period = b.dataset.p; syncControls(); apply(true); }));
 for (const k of ["from", "to", "mtype", "mmin", "mmax", "dmin", "dmax"])
@@ -392,13 +470,13 @@ document.getElementById("eh").addEventListener("change", ev => {   // setting th
 document.getElementById("showfail").addEventListener("change", ev => { F.fail = ev.target.checked; apply(false); });
 document.getElementById("poor").addEventListener("change", ev => { F.poor = ev.target.checked; apply(false); });
 document.getElementById("reset").addEventListener("click", () => {
-  Object.assign(F, DEFAULTS);
+  const geo = F.geo; Object.assign(F, DEFAULTS); F.geo = geo;
   syncControls(); apply(true); });
 document.getElementById("more").addEventListener("click", () => table(false));
 document.querySelector("#evtable tbody").addEventListener("click", ev => {
   const tr = ev.target.closest("tr"); if (tr) showDetail(tr.dataset.id, true); });
 
-readHash(); syncControls();
+readHash(); syncControls(); showGeology();
 fetch("data/catalog/index.json", {cache: "no-store"}).then(r => r.json()).then(async idx => {
   INDEX = idx;
   const years = Object.keys(idx.years).sort().reverse();

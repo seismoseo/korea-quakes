@@ -21,5 +21,10 @@ The map's filters (period, magnitude type and range, depth range, and an option 
 larger than a limit) are kept in the address, so a filtered view can be shared as a link, e.g. `#period=all&mmin=4` or
 `#period=all&poor=1&eh=5`.
 
+Geology: the map's *Geology* switch shows KIGAM's 1:250,000 digital geological map of Korea
+([doi:10.22747/data.20231227.5375](https://doi.org/10.22747/data.20231227.5375)), simplified to about 100 m and grouped
+by age and rock type, with its mapped faults (`geology/`). Those files are derived from KIGAM's data and licensed
+CC BY-NC 4.0, as stated in [geology/LICENSE.md](geology/LICENSE.md).
+
 Limits: automatic picks without analyst review; one 1-D velocity model; the uncertainties are those of the picks in
 that model, not of the model itself.
