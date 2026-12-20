@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Korean earthquakes</title>
+<style>
+:root { --bg: #ffffff; --fg: #1d2327; --muted: #5f6b73; --line: #dfe4e7; --accent: #1f6f78; --bad: #b3412e; }
+@media (prefers-color-scheme: dark) { :root { --bg: #14181b; --fg: #e6eaec; --muted: #9aa6ad; --line: #2b3237; --accent: #5ec6d0; --bad: #ef8a75; } }
+body { margin: 0; min-height: 92vh; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--fg);
+       font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+form { width: 290px; display: flex; flex-direction: column; gap: 10px; }
+h1 { font-size: 19px; font-weight: 650; margin: 0 0 4px; }
+input[type=password] { font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+label { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+button { font: inherit; padding: 7px; border: 0; border-radius: 6px; background: var(--accent); color: var(--bg); cursor: pointer; }
+#msg { font-size: 13px; min-height: 1.4em; margin: 0; color: var(--muted); }
+#msg.bad { color: var(--bad); }
+</style>
+<script src="kq.js"></script>
+</head>
+<body>
+<form id="f" hidden>
+  <h1>Korean earthquakes</h1>
+  <input type="password" id="pw" placeholder="Password" autocomplete="current-password" aria-label="Password" required>
+  <label><input type="checkbox" id="keep"> Remember on this device</label>
+  <button type="submit">Open</button>
+  <p id="msg"></p>
+</form>
+<script>
+(async () => {
+  const f = document.getElementById("f"), msg = document.getElementById("msg");
+  const say = (t, bad) => { msg.textContent = t; msg.className = bad ? "bad" : ""; };
+  async function show() {                     // the map page itself is one of the encrypted files
+    const html = await KQ.text("app.html", {cache: "no-cache"});
+    document.open(); document.write(html); document.close();
+  }
+  f.hidden = false;
+  if (!KQ.supported()) { say("This browser cannot open the page (it lacks Web Crypto or gzip streams).", true); return; }
+  try { if (await KQ.ready()) { say("Opening…"); return await show(); } } catch (e) { say("Could not open the page: " + e.message, true); }
+  document.getElementById("pw").focus();
+  f.addEventListener("submit", async ev => {
+    ev.preventDefault(); say("Opening…");
+    try { await KQ.unlock(document.getElementById("pw").value, document.getElementById("keep").checked); await show(); }
+    catch (e) { say(e.name === "OperationError" ? "Wrong password." : "Could not open the page: " + e.message, true); }
+  });
+})();
+</script>
+</body>
+</html>
