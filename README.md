@@ -17,8 +17,9 @@ Data: `data/catalog/index.json` (years, sources), `data/catalog/YYYY.json` (one 
 the file), `data/csv/YYYY.csv` (the same rows as CSV), `data/events/YYYY/<id>.json` (each event's fit, uncertainties,
 magnitudes and every phase with its residual and weight). Times in UTC; KMA's region names as KMA gives them.
 
-The map's filters (period, magnitude type and range, depth range) are kept in the address, so a filtered view can be
-shared as a link, e.g. `#period=all&mmin=4`.
+The map's filters (period, magnitude type and range, depth range, and an option to hide events whose 95 % ellipse is
+larger than a limit) are kept in the address, so a filtered view can be shared as a link, e.g. `#period=all&mmin=4` or
+`#period=all&poor=1&eh=5`.
 
 Limits: automatic picks without analyst review; one 1-D velocity model; the uncertainties are those of the picks in
 that model, not of the model itself.

@@ -38,6 +38,7 @@ h1 { font-size: 24px; margin: 6px 0 4px; font-weight: 650; }
 input[type=number], input[type=date], select { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--line);
   border-radius: 5px; background: var(--bg); color: var(--fg); }
 input[type=number] { width: 70px; }
+#eh { width: 56px; }
 .check { font-size: 13px; display: flex; gap: 5px; align-items: center; }
 .reset { font: inherit; font-size: 13px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
          color: var(--fg); cursor: pointer; }
@@ -104,6 +105,10 @@ footer { color: var(--muted); font-size: 13px; padding: 24px 0 40px; border-top:
     <div class="row"><input type="number" id="dmin" step="1" placeholder="min" aria-label="Minimum depth">
       <input type="number" id="dmax" step="1" placeholder="max" aria-label="Maximum depth"></div>
   </div>
+  <div class="fgroup"><span>Location quality</span>
+    <div class="row"><label class="check"><input type="checkbox" id="poor"> Hide if the 95&nbsp;% ellipse is over</label>
+      <input type="number" id="eh" step="1" min="0" aria-label="Largest 95 % ellipse shown (semi-major axis, km)" title="95 % ellipse, semi-major axis"> km</div>
+  </div>
   <label class="check"><input type="checkbox" id="showfail"> Show events we could not locate</label>
   <button class="reset" id="reset">Reset</button>
 </div>
@@ -138,7 +143,10 @@ footer { color: var(--muted); font-size: 13px; padding: 24px 0 40px; border-top:
   15 and 32&nbsp;km). Picks that do not fit are down-weighted to zero and shown struck through in the event's table.</li>
   <li><b>Uncertainty.</b> The 95&nbsp;% ellipse and the 95&nbsp;% depth interval come from HYPOINVERSE's covariance
   matrix. They say how tightly the picks fix the location <em>in this velocity model</em>; they do not include the
-  model's own error, which can move absolute positions by several hundred metres or more.</li>
+  model's own error, which can move absolute positions by several hundred metres or more. Some ellipses are very large,
+  mostly for events recorded by few stations or from one side only (e.g. offshore). Those events are kept; <em>Hide if the
+  95&nbsp;% ellipse is over</em> takes them off the map and the list, at a limit you can change (5&nbsp;km to start
+  with); events without an ellipse are hidden too while this is on.</li>
   <li><b>Magnitudes.</b> With the code of the <a href="https://github.com/seismoseo/korean_mw_ml">Korean Mw–ML
   study</a>, unchanged, on the same records and our location: ML on the Sheen et al. (2018) scale (Wood–Anderson,
   median over sites 10–100&nbsp;km away), and Mw from S-wave spectra (multitaper, 1/r spreading and
@@ -162,6 +170,9 @@ each arrival fits, and how large the uncertainty is.</p>
   <li>From 2026-12-16 only KMA's KS stations are used; KIGAM's KG network is published about three days later.</li>
   <li>A single 1-D velocity model for all of Korea; offshore events and events far outside the network are less
   well constrained (large azimuthal gap).</li>
+  <li>The 95&nbsp;% depth interval is a linear estimate. For very shallow events recorded only at distance it is far
+  wider than the depths the picks allow: re-located at fixed depths, 34 of 40 such events checked fit only at
+  0–6&nbsp;km or so, where the interval said about ±&nbsp;28&nbsp;km.</li>
   <li>A station whose response or coordinates cannot be matched is left out of the magnitudes.</li>
 </ul>
 </section>
@@ -217,25 +228,34 @@ legend.onAdd = () => { const d = L.DomUtil.create("div", "legend");
 legend.addTo(map);
 
 // ---------------------------------------------------------------- data
-let EV = [], SHOWN = [], ROWS_SHOWN = 0, INDEX = null;
+let EV = [], SHOWN = [], HIDDEN = 0, ROWS_SHOWN = 0, INDEX = null;
 function toObj(fields, r) { const o = {}; fields.forEach((f, i) => o[f] = r[i]); o.ok = o.st === "L"; o.ms = utcMs(o.t); return o; }
 
 // ---------------------------------------------------------------- filters (kept in the address: shareable)
-const F = {period: "30d", from: "", to: "", mtype: "m", mmin: "", mmax: "", dmin: "", dmax: "", fail: false};
+const DEFAULTS = {period: "30d", from: "", to: "", mtype: "m", mmin: "", mmax: "", dmin: "", dmax: "", fail: false,
+                  poor: false, eh: "5"};
+const BOOLS = ["fail", "poor"];
+const F = {...DEFAULTS};
 function readHash() {
   const h = new URLSearchParams(location.hash.slice(1));
-  for (const k of Object.keys(F)) if (h.has(k)) F[k] = k === "fail" ? h.get(k) === "1" : h.get(k);
+  for (const k of Object.keys(F)) if (h.has(k)) F[k] = BOOLS.includes(k) ? h.get(k) === "1" : h.get(k);
 }
 function writeHash() {
   const h = new URLSearchParams();
-  for (const [k, v] of Object.entries(F)) if (v !== "" && v !== false && !(k === "period" && v === "30d") && !(k === "mtype" && v === "m")) h.set(k, v === true ? "1" : v);
+  for (const [k, v] of Object.entries(F)) if (v !== DEFAULTS[k]) h.set(k, v === true ? "1" : v === false ? "0" : v);
   history.replaceState(null, "", h.toString() ? "#" + h.toString() : location.pathname);
 }
 function syncControls() {
   document.querySelectorAll("#period button").forEach(b => b.classList.toggle("on", b.dataset.p === F.period));
   document.getElementById("customdates").style.display = F.period === "custom" ? "" : "none";
-  for (const k of ["from", "to", "mtype", "mmin", "mmax", "dmin", "dmax"]) document.getElementById(k).value = F[k];
+  for (const k of ["from", "to", "mtype", "mmin", "mmax", "dmin", "dmax", "eh"]) document.getElementById(k).value = F[k];
   document.getElementById("showfail").checked = F.fail;
+  document.getElementById("poor").checked = F.poor;
+}
+// With the quality option on, a located event is shown when its 95 % ellipse is known and within the limit.
+function wellConstrained(e) {
+  if (!F.poor || !e.ok || F.eh === "") return true;
+  return e.ea !== null && e.ea !== undefined && e.ea <= +F.eh;
 }
 function inFilter(e, now) {
   if (!e.ok && !F.fail) return false;
@@ -251,7 +271,7 @@ function inFilter(e, now) {
   if ((F.dmin !== "" || F.dmax !== "") && (z === null || z === undefined)) return false;
   if (F.dmin !== "" && z < +F.dmin) return false;
   if (F.dmax !== "" && z > +F.dmax) return false;
-  return true;
+  return true;   // the quality limits are applied in apply(), so that the hidden events can be counted
 }
 
 // ---------------------------------------------------------------- drawing
@@ -308,7 +328,7 @@ function table(reset) {
 function stats() {
   const loc = SHOWN.filter(e => e.ok);
   const s = [
-    [`${SHOWN.length}`, `events shown (of ${EV.length})`],
+    [`${SHOWN.length}`, `events shown (of ${EV.length})` + (F.poor ? `; ${HIDDEN} poorly constrained hidden` : "")],
     [loc.length ? fmt(median(loc.map(e => e.shift)), 2) + " km" : "–", "median shift from KMA"],
     [loc.length ? fmt(median(loc.map(e => e.ea)), 2) + " km" : "–", "median 95 % ellipse (semi-major)"],
     [loc.length ? fmt(median(loc.map(e => e.d95)), 1) + " km" : "–", "median 95 % depth interval (±)"],
@@ -318,7 +338,8 @@ function stats() {
 }
 function apply(fit) {
   const now = Date.now();
-  SHOWN = EV.filter(e => inFilter(e, now));
+  const passed = EV.filter(e => inFilter(e, now));
+  SHOWN = passed.filter(wellConstrained); HIDDEN = passed.length - SHOWN.length;
   draw(); table(true); stats(); writeHash();
   if (fit) { const b = SHOWN.filter(e => e.ok || e.klat !== null).map(e => e.ok ? [e.lat, e.lon] : [e.klat, e.klon]);
     if (b.length > 1) map.fitBounds(b, {padding: [30, 30], maxZoom: 10}); else if (b.length === 1) map.setView(b[0], 10); }
@@ -366,9 +387,12 @@ async function showDetail(id, zoom) {
 document.querySelectorAll("#period button").forEach(b => b.addEventListener("click", () => { F.period = b.dataset.p; syncControls(); apply(true); }));
 for (const k of ["from", "to", "mtype", "mmin", "mmax", "dmin", "dmax"])
   document.getElementById(k).addEventListener("change", ev => { F[k] = ev.target.value; apply(k === "from" || k === "to"); });
+document.getElementById("eh").addEventListener("change", ev => {   // setting the limit switches the option on
+  F.eh = ev.target.value; F.poor = true; syncControls(); apply(false); });
 document.getElementById("showfail").addEventListener("change", ev => { F.fail = ev.target.checked; apply(false); });
+document.getElementById("poor").addEventListener("change", ev => { F.poor = ev.target.checked; apply(false); });
 document.getElementById("reset").addEventListener("click", () => {
-  Object.assign(F, {period: "30d", from: "", to: "", mtype: "m", mmin: "", mmax: "", dmin: "", dmax: "", fail: false});
+  Object.assign(F, DEFAULTS);
   syncControls(); apply(true); });
 document.getElementById("more").addEventListener("click", () => table(false));
 document.querySelector("#evtable tbody").addEventListener("click", ev => {
