@@ -50,7 +50,8 @@ input[type=number] { width: 70px; }
 .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; border: 1px solid #333; }
 .legend .sq { border-radius: 0; background: transparent; border: 1.5px solid var(--kma); }
 .leaflet-popup-content { font-size: 13px; line-height: 1.45; }
-.basetoggle { background: var(--bg); box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.basetoggle, .clstoggle { background: var(--bg); box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.legend i.ring { background: #c9ced2; border: 2.4px solid #1d2327; }
 .geolegend { max-height: 46vh; overflow-y: auto; max-width: 270px; }
 .geolegend summary { cursor: pointer; }
 .geolegend i.sw { width: 13px; height: 10px; margin-right: 6px; border-radius: 2px; border: 1px solid #8a969c; }
@@ -142,7 +143,7 @@ time T and distance R to each event's nearest earlier neighbour among all locate
 KMA ML, b&nbsp;=&nbsp;<span class="nnd-b">…</span>, fractal dimension 1.6, q&nbsp;=&nbsp;0.5), counted in 0.2-unit
 cells. An event is triggered when η&nbsp;=&nbsp;TR is below the dashed line (log<sub>10</sub>&nbsp;η<sub>0</sub>&nbsp;=&nbsp;<span
 class="nnd-eta0">…</span>, where a two-Gaussian mixture of log<sub>10</sub>&nbsp;η crosses) and its neighbour is within
-10&nbsp;km. Star: the event opened on the map.</p>
+10&nbsp;km. Star: the event opened on the map. The map's Background and Triggered switch uses these classes.</p>
 </section>
 
 <h2>Events</h2>
@@ -251,7 +252,8 @@ const legend = L.control({position: "bottomright"});
 legend.onAdd = () => { const d = L.DomUtil.create("div", "legend");
   const labels = ["< 5 km", "5–10 km", "10–15 km", "15–20 km", "≥ 20 km"];
   d.innerHTML = "<b>Depth (ours)</b><br>" + labels.map((l, i) => `<i style="background:${DEPTH_COLORS[i]}"></i>${l}`).join("<br>")
-    + '<br><i class="sq"></i>KMA location<br><span class="muted">Rings: 95 % ellipses<br>(≤ ' + MAX_DETAILED + ' events shown)</span>';
+    + '<br><i class="sq"></i>KMA location<br><span class="muted">Rings: 95 % ellipses<br>(≤ ' + MAX_DETAILED + ' events shown)</span>'
+    + '<span id="lg-cls"></span>';
   return d; };
 legend.addTo(map);
 
@@ -261,7 +263,7 @@ function toObj(fields, r) { const o = {}; fields.forEach((f, i) => o[f] = r[i]);
 
 // ---------------------------------------------------------------- filters (kept in the address: shareable)
 const DEFAULTS = {period: "30d", from: "", to: "", mtype: "m", mmin: "", mmax: "", dmin: "", dmax: "", fail: false,
-                  eh: "", geo: false};
+                  eh: "", geo: false, nnd: ""};
 const BOOLS = ["fail", "geo"];
 const F = {...DEFAULTS};
 function readHash() {
@@ -325,15 +327,32 @@ function drawExtra(e, group) {
   if (e.ea) L.polygon(ellipse(e.lat, e.lon, e.ea, e.eb, e.eaz), {color: c, weight: 1.5, fillOpacity: 0.08, interactive: false}).addTo(group);
 }
 const markers = {};
+let DRAWN = 0;
+// Nearest-neighbour class: "trig", "root" (a background event that started a cluster), "bg", or null (not classified).
+function nndClass(e) {
+  const r = NNDRES && NNDRES.byId[e.id]; if (!r) return null;
+  return r.trig ? "trig" : (NNDRES.members[e.id] || []).length > 1 ? "root" : "bg";
+}
+// The map's class switch: background events, or triggered events with the background events that started them.
+function onMap(e) {
+  if (!F.nnd || !NNDRES) return true;
+  const c = nndClass(e); if (!c) return false;
+  return F.nnd === "bg" ? c !== "trig" : c !== "bg";
+}
 function draw() {
-  layer.clearLayers(); extra.clearLayers();
-  const detailed = SHOWN.length <= MAX_DETAILED;
-  SHOWN.slice().reverse().forEach(e => {
+  layer.clearLayers(); extra.clearLayers(); for (const k in markers) delete markers[k];
+  const ringed = F.nnd === "trig" && NNDRES;
+  const list = SHOWN.filter(onMap), detailed = list.length <= MAX_DETAILED; DRAWN = list.length;
+  const order = list.slice().reverse();                      // oldest first; first events of clusters on top
+  if (ringed) order.sort((a, b) => (nndClass(a) === "root") - (nndClass(b) === "root"));
+  const lg = document.getElementById("lg-cls"); if (lg) lg.innerHTML = ringed ? '<br><i class="ring"></i>First event of its cluster' : "";
+  order.forEach(e => {
     let m;
     if (e.ok) {
       if (detailed) drawExtra(e, extra);
-      m = L.circleMarker([e.lat, e.lon], {radius: 3 + 2.2 * Math.max(e.m || 0, 0), color: "#222", weight: F.geo ? 1.5 : 0.8,
-        fillColor: depthColor(e.dep), fillOpacity: 0.85});
+      const ring = ringed && nndClass(e) === "root";
+      m = L.circleMarker([e.lat, e.lon], {radius: 3 + 2.2 * Math.max(e.m || 0, 0), color: ring ? "#1d2327" : "#222",
+        weight: ring ? 2.6 : F.geo ? 1.5 : 0.8, fillColor: depthColor(e.dep), fillOpacity: 0.85});
     } else if (e.klat !== null) {
       m = L.circleMarker([e.klat, e.klon], {radius: 4, color: "#6b7780", weight: 1.2, fill: false, dashArray: "2 2"});
     } else return;
@@ -360,6 +379,7 @@ function stats() {
   const loc = SHOWN.filter(e => e.ok);
   const s = [
     [`${SHOWN.length}`, `events shown (of ${EV.length})`],
+    ...(F.nnd && NNDRES ? [[`${DRAWN}`, F.nnd === "bg" ? "background events on the map" : "triggered and first events on the map"]] : []),
     [loc.length ? fmt(median(loc.map(e => e.shift)), 2) + " km" : "–", "median shift from KMA"],
     [loc.length ? fmt(median(loc.map(e => e.ea)), 2) + " km" : "–", "median 95 % ellipse (semi-major)"],
     [loc.length ? fmt(median(loc.map(e => e.d95)), 1) + " km" : "–", "median 95 % depth interval (±)"],
@@ -688,6 +708,7 @@ function startNnd() {
     document.querySelectorAll(".nnd-b").forEach(x => x.textContent = b.toFixed(2));
     document.querySelectorAll(".nnd-eta0").forEach(x => x.textContent = gm.log0.toFixed(2));
     refreshPopup(); scheduleStats();
+    if (F.nnd) { draw(); stats(); }
     if (SEL_ID) { const e = EV.find(x => x.id === SEL_ID); if (e && e.ok) drawCluster(e); }
   };
   wk.postMessage({t, lat, lon, w, D: NND.D, rmax: NND.rmaxKm, floor: NND.floorKm}, [t.buffer, lat.buffer, lon.buffer, w.buffer]);
@@ -760,6 +781,18 @@ baseToggle.onAdd = () => {
   d.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { F.geo = b.dataset.g === "1"; writeHash(); showGeology(); }));
   return d; };
 baseToggle.addTo(map);
+const clsToggle = L.control({position: "topright"});
+clsToggle.onAdd = () => {
+  const d = L.DomUtil.create("div", "seg clstoggle");
+  d.innerHTML = '<button data-c="">All</button><button data-c="bg">Background</button><button data-c="trig">Triggered</button>';
+  L.DomEvent.disableClickPropagation(d);
+  d.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { F.nnd = b.dataset.c; writeHash(); showClass(); }));
+  return d; };
+clsToggle.addTo(map);
+function showClass() {
+  document.querySelectorAll(".clstoggle button").forEach(b => b.classList.toggle("on", b.dataset.c === F.nnd));
+  if (EV.length) { draw(); stats(); }
+}
 async function loadGeology() {
   const [lit, flt, leg] = await Promise.all(["litho", "faults", "legend"].map(n => fetch(`geology/${n}.json`).then(r => r.json())));
   const color = Object.fromEntries(leg.classes.map(c => [c.key, c.color]));
@@ -809,23 +842,31 @@ for (const k of ["from", "to", "mtype", "mmin", "mmax", "dmin", "dmax", "eh"])
   document.getElementById(k).addEventListener("change", ev => { F[k] = ev.target.value; apply(k === "from" || k === "to"); });
 document.getElementById("showfail").addEventListener("change", ev => { F.fail = ev.target.checked; apply(false); });
 document.getElementById("reset").addEventListener("click", () => {
-  const geo = F.geo; Object.assign(F, DEFAULTS); F.geo = geo;
+  const geo = F.geo, nnd = F.nnd; Object.assign(F, DEFAULTS); F.geo = geo; F.nnd = nnd;
   syncControls(); apply(true); });
 document.getElementById("more").addEventListener("click", () => table(false));
 document.querySelector("#evtable tbody").addEventListener("click", ev => {
   const tr = ev.target.closest("tr"); if (tr) showDetail(tr.dataset.id, true); });
 
-readHash(); syncControls(); showGeology();
-fetch("data/catalog/index.json", {cache: "no-store"}).then(r => r.json()).then(async idx => {
-  INDEX = idx;
+readHash(); syncControls(); showGeology(); showClass();
+// The catalog is read at start and read again whenever new data have been published (checked every 10 minutes);
+// the map, the list, the statistics and the nearest-neighbour classes are then all recomputed from it.
+async function loadCatalog(first) {
+  const idx = await (await fetch("data/catalog/index.json", {cache: "no-store"})).json();
+  if (!first && INDEX && idx.generated_utc === INDEX.generated_utc) return false;
   const years = Object.keys(idx.years).sort().reverse();
   const parts = await Promise.all(years.map(y => fetch(`data/catalog/${y}.json`, {cache: "no-cache"}).then(r => r.json())));
-  for (const p of parts) for (const r of p.rows) EV.push(toObj(p.fields, r));
-  EV.sort((a, b) => b.ms - a.ms);
+  const ev = []; for (const p of parts) for (const r of p.rows) ev.push(toObj(p.fields, r));
+  ev.sort((a, b) => b.ms - a.ms);
+  INDEX = idx; EV = ev;
   document.getElementById("updated").textContent = "Data updated " + kst(idx.generated_utc.replace("Z", "")) + " KST";
-  apply(true);
+  apply(first);
   startNnd();
-}).catch(err => { document.getElementById("stats").innerHTML = '<div class="stat"><b>–</b><span>could not load the catalog</span></div>'; });
+  return true;
+}
+loadCatalog(true).catch(err => { document.getElementById("stats").innerHTML = '<div class="stat"><b>–</b><span>could not load the catalog</span></div>'; });
+setInterval(() => { if (!document.hidden) loadCatalog(false).catch(() => {}); }, 10 * 60e3);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && EV.length) loadCatalog(false).catch(() => {}); });
 </script>
 </body>
 </html>
