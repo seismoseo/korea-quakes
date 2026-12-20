@@ -77,6 +77,13 @@ table.ev th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
 .res-pos { color: var(--bad); } .res-neg { color: var(--accent); } .unused { color: var(--muted); text-decoration: line-through; }
 .method p, .method li { max-width: 860px; }
 .method ol { padding-left: 20px; }
+.plots { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 14px; }
+@media (max-width: 520px) { .plots { grid-template-columns: 1fr; } }
+.plots figure { margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px 8px; }
+.plots .pl { height: 360px; }
+.ptitle { font-size: 14px; font-weight: 600; margin: 4px 4px 0; }
+.plots figcaption, .note { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.note { margin: 0 0 8px; }
 footer { color: var(--muted); font-size: 13px; padding: 24px 0 40px; border-top: 1px solid var(--line); margin-top: 30px; }
 </style>
 </head>
@@ -122,6 +129,17 @@ footer { color: var(--muted); font-size: 13px; padding: 24px 0 40px; border-top:
 <div class="stats" id="stats"></div>
 <div id="map" role="region" aria-label="Map of located earthquakes"></div>
 <div id="detail" aria-live="polite"></div>
+
+<section id="statsec">
+<h2>Statistics of the selected events</h2>
+<p class="muted note">These follow the filters above. Click a point in the lower two plots to open that event.</p>
+<div class="plots">
+  <figure><h3 class="ptitle">Frequency–magnitude distribution</h3><div class="pl" id="p-fmd"></div><figcaption id="c-fmd"></figcaption></figure>
+  <figure><h3 class="ptitle">Depth distribution</h3><div class="pl" id="p-depth"></div><figcaption id="c-depth"></figcaption></figure>
+  <figure><h3 class="ptitle">Mw–ML scaling (our magnitudes)</h3><div class="pl" id="p-mlmw"></div><figcaption id="c-mlmw"></figcaption></figure>
+  <figure><h3 class="ptitle">Nearest-neighbour distances</h3><div class="pl" id="p-nnd"></div><figcaption id="c-nnd"></figcaption></figure>
+</div>
+</section>
 
 <h2>Events</h2>
 <div class="tablewrap">
@@ -353,7 +371,7 @@ function apply(fit) {
   const now = Date.now();
   const passed = EV.filter(e => inFilter(e, now));
   SHOWN = passed.filter(wellConstrained); HIDDEN = passed.length - SHOWN.length;
-  draw(); table(true); stats(); writeHash();
+  draw(); table(true); stats(); writeHash(); scheduleStats();
   if (fit) { const b = SHOWN.filter(e => e.ok || e.klat !== null).map(e => e.ok ? [e.lat, e.lon] : [e.klat, e.klon]);
     if (b.length > 1) map.fitBounds(b, {padding: [30, 30], maxZoom: 10}); else if (b.length === 1) map.setView(b[0], 10); }
 }
@@ -394,6 +412,238 @@ async function showDetail(id, zoom) {
     + `<div class="tablewrap"><table class="ev"><thead><tr><th>Station</th><th>Channel</th><th>Phase</th><th>Distance (km)</th><th>Azimuth (°)</th>`
     + `<th>Residual (s)</th><th>Weight</th></tr></thead><tbody>${rows}</tbody></table></div>`
     + `<p class="muted">Residual = observed minus computed arrival time. Weight 0 (struck through): not used.</p>`;
+}
+
+// ---------------------------------------------------------------- statistics of the selected events (Plotly, loaded when seen)
+const PLOTLY_URL = "https://cdn.plot.ly/plotly-2.35.2.min.js";
+const MAG_NAME = {m: "KMA ML", ml: "ML (ours)", mw: "Mw (ours)"};
+// The Korean Mw-ML study's 50-bin median quadratic (measured ML, paired grade-A events), u = ML - 2:
+const STUDY_QUAD = [2.181607, 0.669254, 0.037806];
+// Nearest-neighbour settings of kma_absolute_location/nnd.py (Zaliapin & Ben-Zion 2008, 2013):
+const NND = {D: 1.6, q: 0.5, rmaxKm: 500, floorKm: 0.05, linkKm: 10};
+let STATS_ON = false, STATS_TIMER = null, NNDRES = null, NND_RUNNING = false;
+
+function loadScript(url) { return new Promise((ok, bad) => { const s = document.createElement("script"); s.src = url; s.onload = ok; s.onerror = bad; document.head.appendChild(s); }); }
+function scheduleStats() { if (!STATS_ON) return; clearTimeout(STATS_TIMER); STATS_TIMER = setTimeout(renderStats, 250); }
+new IntersectionObserver(async (entries, obs) => {
+  if (!entries.some(x => x.isIntersecting)) return;
+  obs.disconnect();
+  try { await loadScript(PLOTLY_URL); } catch (err) { document.getElementById("c-fmd").textContent = "Could not load the plotting library."; return; }
+  STATS_ON = true; renderStats();
+}, {rootMargin: "200px"}).observe(document.getElementById("statsec"));
+
+function theme() {
+  const cs = getComputedStyle(document.documentElement), v = k => cs.getPropertyValue(k).trim();
+  return {fg: v("--fg"), muted: v("--muted"), line: v("--line"), accent: v("--accent"), bad: v("--bad"), kma: v("--kma")};
+}
+function baseLayout(T, title, xt, yt) {
+  const ax = t => ({title: {text: t, standoff: 6}, showline: true, mirror: true, linecolor: T.muted, gridcolor: T.line, zeroline: false, ticks: "outside", tickcolor: T.muted});
+  return {margin: {l: 58, r: 14, t: 36, b: 46},
+    paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)", font: {size: 12, color: T.fg,
+    family: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans KR", sans-serif'},
+    xaxis: ax(xt), yaxis: ax(yt), legend: {orientation: "h", x: 0, y: 1.0, yanchor: "bottom", bgcolor: "rgba(0,0,0,0)", font: {size: 11.5}},
+    hovermode: "closest", showlegend: true};
+}
+const PCFG = {displaylogo: false, responsive: true, modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d"]};
+function plotEmpty(id, cap, msg) { Plotly.purge(id); document.getElementById(id)._clickBound = false; document.getElementById(id).innerHTML = `<p class="muted" style="padding:40px 10px">${msg}</p>`; document.getElementById(cap).textContent = ""; }
+function plot(id, data, layout) { const el = document.getElementById(id); if (!el.classList.contains("js-plotly-plot")) el.innerHTML = ""; Plotly.react(id, data, layout, PCFG); }
+function clickToDetail(id) { const el = document.getElementById(id); if (el._clickBound) return; el._clickBound = true;
+  el.on("plotly_click", ev => { const p = ev.points && ev.points[0]; if (p && p.customdata) showDetail(String(p.customdata), true); }); }
+
+// Gutenberg-Richter, as nnd.py: Mc = maximum curvature + 0.2 (Woessner & Wiemer 2005), b by Aki-Utsu with the
+// 0.1 bin correction; its standard error after Shi & Bolt (1982).
+function grStats(mags) {
+  const k = mags.map(m => Math.round(m * 10));                       // tenths of a magnitude unit
+  const cnt = new Map(); k.forEach(x => cnt.set(x, (cnt.get(x) || 0) + 1));
+  let kmax = null, cmax = -1; [...cnt.keys()].sort((a, b) => a - b).forEach(x => { if (cnt.get(x) > cmax) { cmax = cnt.get(x); kmax = x; } });
+  const kc = kmax + 2, above = k.filter(x => x >= kc).map(x => x / 10), n = above.length;
+  const mean = above.reduce((a, b) => a + b, 0) / n;
+  const b = Math.LOG10E / (mean - (kc / 10 - 0.05));
+  const ss = above.reduce((a, x) => a + (x - mean) ** 2, 0);
+  return {k, cnt, mc: kc / 10, n, b, sb: 2.30 * b * b * Math.sqrt(ss / (n * (n - 1)))};
+}
+function renderFmd(T) {
+  const mt = F.mtype, mags = SHOWN.map(e => e[mt]).filter(m => m !== null && m !== undefined).map(Number);
+  if (mags.length < 2) return plotEmpty("p-fmd", "c-fmd", "Too few events with this magnitude.");
+  const g = grStats(mags), ks = [...g.cnt.keys()].sort((a, b) => a - b);
+  const x = [], inc = [], cum = []; let run = mags.length;
+  for (let q = ks[0]; q <= ks[ks.length - 1]; q++) { x.push(q / 10); inc.push(g.cnt.get(q) || 0); cum.push(run); run -= g.cnt.get(q) || 0; }
+  const data = [
+    {x, y: inc.map(v => v || null), type: "scatter", mode: "markers", name: "Per 0.1 bin", marker: {symbol: "square", size: 6, color: T.accent}},
+    {x, y: cum, type: "scatter", mode: "markers", name: "Cumulative N(≥M)", marker: {size: 6, color: "rgba(0,0,0,0)", line: {color: T.fg, width: 1.2}}}];
+  const fitOk = g.n >= 50 && isFinite(g.b) && g.b > 0;
+  if (fitOk) { const xs = x.filter(v => v >= g.mc - 1e-9);
+    data.push({x: xs, y: xs.map(m => g.n * 10 ** (-g.b * (m - g.mc))), type: "scatter", mode: "lines", line: {color: T.bad, width: 1.8},
+      name: `b = ${g.b.toFixed(2)} ± ${g.sb.toFixed(2)} above Mc ${g.mc.toFixed(1)}`}); }
+  const L = baseLayout(T, "Frequency–magnitude distribution", MAG_NAME[mt], "Number of events");
+  L.yaxis.type = "log"; L.yaxis.exponentformat = "power"; L.yaxis.range = [Math.log10(0.5), Math.log10(2 * mags.length)]; L.yaxis.dtick = 1;
+  L.shapes = [{type: "line", x0: g.mc, x1: g.mc, yref: "paper", y0: 0, y1: 1, line: {color: T.muted, width: 1, dash: "dot"}}];
+  plot("p-fmd", data, L);
+  document.getElementById("c-fmd").innerHTML = `${mags.length} events. Mc: maximum curvature + 0.2; b: Aki–Utsu maximum likelihood (± Shi &amp; Bolt, 1982)`
+    + (fitOk ? "." : `, not fitted (${g.n} events above Mc; at least 50 needed).`)
+    + (mt === "m" ? " KMA's ML piles up just below 2.0 (since 2018 about 4–5 times more events at 1.8–1.9 than at 2.0–2.1), so a b-value across 2.0 is unreliable." : "")
+    + (mt !== "m" ? " Only events whose magnitude has grade A or B." : "");
+}
+function renderDepth(T) {
+  const loc = SHOWN.filter(e => e.ok && e.dep !== null);
+  if (!loc.length) return plotEmpty("p-depth", "c-depth", "No located events selected.");
+  const zmax = Math.max(1, Math.ceil(Math.max(...loc.map(e => e.dep), ...loc.filter(e => e.kdep !== null).map(e => e.kdep)) + 1e-9));
+  const nb = Math.min(zmax, 200), ours = new Array(nb).fill(0), kma = new Array(nb).fill(0);
+  loc.forEach(e => { ours[Math.min(nb - 1, Math.floor(e.dep))]++; if (e.kdep !== null) kma[Math.min(nb - 1, Math.floor(e.kdep))]++; });
+  const yc = ours.map((_, i) => i + 0.5);
+  const kx = [], ky = []; kma.forEach((c, i) => { kx.push(c, c); ky.push(i, i + 1); });
+  const data = [
+    {x: ours, y: yc, type: "bar", orientation: "h", width: 1, name: `Ours (median ${fmt(median(loc.map(e => e.dep)))} km)`,
+     marker: {color: T.accent, opacity: 0.75, line: {width: 0}}},
+    {x: kx, y: ky, type: "scatter", mode: "lines", name: `KMA (median ${fmt(median(loc.map(e => e.kdep)), 0)} km)`, line: {color: T.fg, width: 1.3}}];
+  const L = baseLayout(T, "Depth distribution", "Number of events", "Depth (km)");
+  const zs = loc.map(e => e.dep).sort((a, b) => a - b), zshow = Math.max(10, Math.ceil(zs[Math.floor(0.995 * (zs.length - 1))] / 5) * 5 + 5);
+  const deeper = loc.filter(e => e.dep > zshow || (e.kdep !== null && e.kdep > zshow)).length;
+  L.yaxis.range = [zshow, 0]; L.bargap = 0;
+  plot("p-depth", data, L);
+  document.getElementById("c-depth").textContent = `${loc.length} located events, 1-km bins. KMA reports depths in whole kilometres.`
+    + (deeper ? ` ${deeper} events are deeper than ${zshow} km, off the axis (double-click the plot to show all).` : "");
+}
+function quadFit50(x, y) {                // the study's BinnedOLS: 50 equal bins, medians after a 0.5 cut, quadratic OLS
+  const lo = Math.min(...x), hi = Math.max(...x), nb = 50, pts = [];
+  if (!(hi > lo)) return null;
+  for (let i = 0; i < nb; i++) {
+    const idx = x.map((v, j) => j).filter(j => { let b = Math.floor((x[j] - lo) / (hi - lo) * nb); if (b >= nb) b = nb - 1; return b === i; });
+    if (!idx.length) continue;
+    const c = median(idx.map(j => y[j])), keep = idx.filter(j => Math.abs(y[j] - c) <= 0.5);
+    if (keep.length < 1) continue;
+    pts.push([median(keep.map(j => x[j])), median(keep.map(j => y[j]))]);
+  }
+  if (pts.length <= 3 || new Set(pts.map(p => p[0])).size <= 2) return null;
+  const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], r = [0, 0, 0];         // normal equations in u = ML - 2
+  pts.forEach(([xx, yy]) => { const u = xx - 2, v = [1, u, u * u]; for (let a = 0; a < 3; a++) { r[a] += v[a] * yy; for (let b = 0; b < 3; b++) A[a][b] += v[a] * v[b]; } });
+  for (let c = 0; c < 3; c++) { let p = c; for (let a = c + 1; a < 3; a++) if (Math.abs(A[a][c]) > Math.abs(A[p][c])) p = a;
+    [A[c], A[p]] = [A[p], A[c]]; [r[c], r[p]] = [r[p], r[c]];
+    for (let a = 0; a < 3; a++) if (a !== c) { const f = A[a][c] / A[c][c]; for (let b = c; b < 3; b++) A[a][b] -= f * A[c][b]; r[a] -= f * r[c]; } }
+  return {coef: r.map((v, i) => v / A[i][i]), nbins: pts.length};
+}
+function renderMlMw(T) {
+  const ev = SHOWN.filter(e => e.ml !== null && e.ml !== undefined && e.mw !== null && e.mw !== undefined);
+  if (!ev.length) return plotEmpty("p-mlmw", "c-mlmw", "No selected event has both an ML and an Mw of grade A or B.");
+  const x = ev.map(e => +e.ml), y = ev.map(e => +e.mw);
+  const lo = Math.floor(Math.min(...x, ...y) * 2) / 2 - 0.25, hi = Math.ceil(Math.max(...x, ...y) * 2) / 2 + 0.25;
+  const xs = Array.from({length: 61}, (_, i) => lo + (hi - lo) * i / 60), q = (c, m) => c[0] + c[1] * (m - 2) + c[2] * (m - 2) ** 2;
+  const fit = quadFit50(x, y), sgn = v => (v < 0 ? "− " : "+ ") + Math.abs(v).toFixed(3);
+  const data = [
+    {x, y, customdata: ev.map(e => e.id), text: ev.map(e => `${kst(e.t)} KST<br>${esc(e.place)}<br>ML ${fmt(e.ml, 2)} (${e.mlg}), Mw ${fmt(e.mw, 2)} (${e.mwg})`),
+     hovertemplate: "%{text}<extra></extra>", type: ev.length > 1500 ? "scattergl" : "scatter", mode: "markers", name: `Events (${ev.length})`,
+     marker: {size: 6, color: T.accent, opacity: 0.75, line: {color: T.fg, width: 0.4}}},
+    {x: [lo, hi], y: [lo, hi], type: "scatter", mode: "lines", name: "1:1", line: {color: T.muted, width: 1, dash: "dot"}, hoverinfo: "skip"},
+    {x: xs, y: xs.map(m => q(STUDY_QUAD, m)), type: "scatter", mode: "lines", name: "Korean Mw–ML study", line: {color: T.fg, width: 1.4, dash: "dash"}, hoverinfo: "skip"}];
+  if (fit) { const xr = xs.filter(m => m >= Math.min(...x) && m <= Math.max(...x));
+    data.push({x: xr, y: xr.map(m => q(fit.coef, m)), type: "scatter", mode: "lines", name: "Quadratic fit, these events", line: {color: T.bad, width: 2}, hoverinfo: "skip"}); }
+  const L = baseLayout(T, "Mw–ML scaling (our magnitudes)", "ML (ours)", "Mw (ours)");
+  L.margin.t = 54;                                     // two legend rows
+  L.xaxis.range = [lo, hi]; L.yaxis.range = [lo, hi]; L.yaxis.scaleanchor = "x"; L.xaxis.constrain = "domain"; L.yaxis.constrain = "domain";
+  plot("p-mlmw", data, L); clickToDetail("p-mlmw");
+  document.getElementById("c-mlmw").innerHTML = "Events with both magnitudes of grade A or B. "
+    + (fit ? `Fit to these events: Mw = ${fit.coef[0].toFixed(3)} ${sgn(fit.coef[1])}u ${sgn(fit.coef[2])}u², u = ML − 2 (${fit.nbins} bins). ` : "Too few distinct ML bins for a quadratic fit. ")
+    + "Both curves use the study's method: medians in 50 equal ML bins (after dropping Mw more than 0.5 from the bin median), then least squares. "
+    + "Study: Mw = 2.182 + 0.669u + 0.038u² (Korean Mw–ML study, measured ML, paired grade-A events); a description of those events, not a conversion formula.";
+}
+
+// Nearest-neighbour distances over ALL located events (parents may lie outside the selection), as nnd.compute_nnd:
+// eta = dt * R^D * 10^(-b M_parent), dt in decimal years, R epicentral (haversine, floor 0.05 km, search < 500 km),
+// M = KMA ML, b and Mc of the whole located catalog; T = dt 10^(-q b M), R = R^D 10^(-(1-q) b M) with q = 0.5.
+const NND_WORKER = `onmessage = e => {
+  const {t, lat, lon, w, D, rmax, floor} = e.data, n = t.length, RE = 6371.0;
+  const par = new Int32Array(n).fill(-1), eta = new Float64Array(n).fill(Infinity), Rk = new Float64Array(n), dts = new Float64Array(n);
+  const cl = new Float64Array(n); for (let i = 0; i < n; i++) cl[i] = Math.cos(lat[i]);
+  for (let i = 1; i < n; i++) {
+    let best = Infinity, bj = -1, bR = 0;
+    for (let j = 0; j < i; j++) {
+      const s1 = Math.sin((lat[i] - lat[j]) / 2), s2 = Math.sin((lon[i] - lon[j]) / 2);
+      let a = s1 * s1 + cl[i] * cl[j] * s2 * s2; if (a > 1) a = 1;
+      let R = 2 * RE * Math.asin(Math.sqrt(a)); if (R < floor) R = floor;
+      if (R >= rmax) continue;
+      const v = (t[i] - t[j]) * Math.pow(R, D) * w[j];
+      if (v < best) { best = v; bj = j; bR = R; }
+    }
+    if (bj >= 0) { par[i] = bj; eta[i] = best; Rk[i] = bR; dts[i] = t[i] - t[bj]; }
+  }
+  postMessage({par, eta, Rk, dts}, [par.buffer, eta.buffer, Rk.buffer, dts.buffer]);
+};`;
+function decimalYear(ms) { const y = new Date(ms).getUTCFullYear(), y0 = Date.UTC(y, 0, 1), y1 = Date.UTC(y + 1, 0, 1); return y + (ms - y0) / (y1 - y0); }
+function gmmEta0(x) {                     // two-component Gaussian mixture on log10 eta (as sklearn's, k-means start), threshold where the weighted densities cross
+  const s = x.slice().sort((a, b) => a - b), n = s.length;
+  let m = [s[Math.floor(n * 0.25)], s[Math.floor(n * 0.75)]];
+  for (let it = 0; it < 100; it++) { const acc = [[0, 0], [0, 0]];
+    x.forEach(v => { const c = Math.abs(v - m[0]) <= Math.abs(v - m[1]) ? 0 : 1; acc[c][0] += v; acc[c][1]++; });
+    const nm = acc.map((a, c) => a[1] ? a[0] / a[1] : m[c]); if (nm[0] === m[0] && nm[1] === m[1]) break; m = nm; }
+  let w = [0.5, 0.5], v = [1, 1], prev = -Infinity;
+  { const acc = [[0, 0, 0], [0, 0, 0]]; x.forEach(val => { const c = Math.abs(val - m[0]) <= Math.abs(val - m[1]) ? 0 : 1; acc[c][0]++; acc[c][1] += val; acc[c][2] += val * val; });
+    for (let c = 0; c < 2; c++) { w[c] = acc[c][0] / n; m[c] = acc[c][1] / acc[c][0]; v[c] = acc[c][2] / acc[c][0] - m[c] ** 2 + 1e-6; } }
+  const pdf = (val, c) => w[c] / Math.sqrt(2 * Math.PI * v[c]) * Math.exp(-0.5 * (val - m[c]) ** 2 / v[c]);
+  for (let it = 0; it < 1000; it++) {
+    const acc = [[0, 0, 0], [0, 0, 0]]; let ll = 0;
+    x.forEach(val => { const p0 = pdf(val, 0), p1 = pdf(val, 1), tot = p0 + p1 || 1e-300; ll += Math.log(tot);
+      const r0 = p0 / tot, r1 = p1 / tot; acc[0][0] += r0; acc[0][1] += r0 * val; acc[0][2] += r0 * val * val; acc[1][0] += r1; acc[1][1] += r1 * val; acc[1][2] += r1 * val * val; });
+    for (let c = 0; c < 2; c++) { w[c] = acc[c][0] / n; m[c] = acc[c][1] / acc[c][0]; v[c] = acc[c][2] / acc[c][0] - m[c] ** 2 + 1e-6; }
+    if (Math.abs(ll / n - prev) < 1e-10) break; prev = ll / n;
+  }
+  const o = m[0] <= m[1] ? [0, 1] : [1, 0], M = o.map(c => m[c]), S = o.map(c => Math.sqrt(v[c])), W = o.map(c => w[c]);
+  const comp = (j, val) => W[j] / (S[j] * Math.sqrt(2 * Math.PI)) * Math.exp(-0.5 * ((val - M[j]) / S[j]) ** 2);
+  let log0 = 0.5 * (M[0] + M[1]), prevSign = null;
+  for (let i = 0; i < 4000; i++) { const g = M[0] + (M[1] - M[0]) * i / 3999, sg = comp(0, g) - comp(1, g) < 0;
+    if (prevSign !== null && sg !== prevSign) { log0 = M[0] + (M[1] - M[0]) * (i - 1) / 3999; break; } prevSign = sg; }
+  return {log0, means: M, sigmas: S, weights: W};
+}
+function startNnd() {
+  if (NNDRES || NND_RUNNING || !EV.length) return;
+  NND_RUNNING = true;
+  const ev = EV.filter(e => e.ok && e.lat !== null && e.m !== null).map(e => ({e, ty: decimalYear(e.ms)})).sort((a, b) => a.ty - b.ty);
+  const g = grStats(ev.map(x => +x.e.m)), b = g.b, rad = Math.PI / 180;
+  const t = Float64Array.from(ev, x => x.ty), lat = Float64Array.from(ev, x => x.e.lat * rad), lon = Float64Array.from(ev, x => x.e.lon * rad);
+  const w = Float64Array.from(ev, x => 10 ** (-b * x.e.m));
+  const wk = new Worker(URL.createObjectURL(new Blob([NND_WORKER], {type: "text/javascript"})));
+  const t0 = performance.now();
+  wk.onmessage = msg => {
+    const {par, eta, Rk, dts} = msg.data, logs = [];
+    for (let i = 0; i < ev.length; i++) if (par[i] >= 0 && eta[i] > 0) logs.push(Math.log10(eta[i]));
+    const gm = gmmEta0(logs), byId = {};
+    ev.forEach((x, i) => { if (par[i] < 0) { byId[x.e.id] = {bg: true}; return; }
+      const mp = +ev[par[i]].e.m, lt = Math.log10(dts[i]) - NND.q * b * mp, lr = NND.D * Math.log10(Rk[i]) - (1 - NND.q) * b * mp;
+      byId[x.e.id] = {lT: lt, lR: lr, eta: eta[i], R: Rk[i], dt: dts[i], parent: ev[par[i]].e.id, trig: eta[i] < 10 ** gm.log0 && Rk[i] <= NND.linkKm}; });
+    NNDRES = {byId, b, mc: g.mc, gm, n: ev.length, ms: performance.now() - t0};
+    NND_RUNNING = false; wk.terminate(); scheduleStats();
+  };
+  wk.postMessage({t, lat, lon, w, D: NND.D, rmax: NND.rmaxKm, floor: NND.floorKm}, [t.buffer, lat.buffer, lon.buffer, w.buffer]);
+}
+function renderNnd(T) {
+  if (!NNDRES) { startNnd(); return plotEmpty("p-nnd", "c-nnd", "Computing nearest-neighbour distances for all located events…"); }
+  const R = NNDRES, sel = SHOWN.filter(e => e.ok && R.byId[e.id]), pts = sel.filter(e => R.byId[e.id].lT !== undefined && isFinite(R.byId[e.id].lT));
+  if (!sel.length) return plotEmpty("p-nnd", "c-nnd", "No located events selected.");
+  const trig = pts.filter(e => R.byId[e.id].trig), bg = sel.length - trig.length, pct = k => (100 * k / sel.length).toFixed(0);
+  const byEv = new Map(EV.map(e => [e.id, e]));
+  const tr = (list, name, color) => ({x: list.map(e => R.byId[e.id].lT), y: list.map(e => R.byId[e.id].lR), customdata: list.map(e => e.id),
+    text: list.map(e => { const r = R.byId[e.id]; return `${kst(e.t)} KST, M ${fmt(e.m)}<br>${esc(e.place)}<br>nearest neighbour ${byEv.has(r.parent) ? kst(byEv.get(r.parent).t) : ""} KST`
+      + `<br>${fmt(r.R, 2)} km, ${(r.dt * 365.25).toFixed(r.dt * 365.25 < 1 ? 3 : 1)} days earlier`; }),
+    hovertemplate: "%{text}<extra></extra>", type: pts.length > 1500 ? "scattergl" : "scatter", mode: "markers", name,
+    marker: {size: 4.5, color, opacity: 0.7}});
+  const nonTrig = pts.filter(e => !R.byId[e.id].trig);
+  if (!pts.length) return plotEmpty("p-nnd", "c-nnd", "No selected event has an earlier neighbour.");
+  const xs = pts.map(e => R.byId[e.id].lT), ys = pts.map(e => R.byId[e.id].lR);
+  const lo = Math.min(...xs) - 0.5, hi = Math.max(...xs) + 0.5, ylo = Math.min(...ys) - 0.5, yhi = Math.max(...ys) + 0.5;
+  const data = [tr(nonTrig, `Background (${bg}, ${pct(bg)} %)`, "#4a74b4"), tr(trig, `Triggered (${trig.length}, ${pct(trig.length)} %)`, "#d9534f"),
+    {x: [lo, hi], y: [R.gm.log0 - lo, R.gm.log0 - hi], type: "scatter", mode: "lines", name: "η = η₀", line: {color: T.fg, width: 1.2, dash: "dash"}, hoverinfo: "skip"}];
+  const L = baseLayout(T, "Nearest-neighbour distances", "Rescaled time, log₁₀ T", "Rescaled distance, log₁₀ R");
+  L.xaxis.range = [lo, hi]; L.yaxis.range = [ylo, yhi];
+  plot("p-nnd", data, L); clickToDetail("p-nnd");
+  document.getElementById("c-nnd").innerHTML = `Zaliapin &amp; Ben-Zion (2013). Each event's nearest neighbour is searched among all ${R.n} located events since 2010 `
+    + `(epicentres within 500 km; KMA ML; fractal dimension 1.6; b = ${R.b.toFixed(2)} above Mc ${R.mc.toFixed(1)}). log₁₀ η₀ = ${R.gm.log0.toFixed(2)}, `
+    + `where the two Gaussians of a mixture fitted to log₁₀ η cross. Triggered: η &lt; η₀ and the neighbour within 10 km. Events without an earlier neighbour count as background.`;
+}
+function renderStats() {
+  if (!STATS_ON || !window.Plotly) return;
+  const T = theme();
+  for (const [f, id] of [[renderFmd, "c-fmd"], [renderDepth, "c-depth"], [renderMlMw, "c-mlmw"], [renderNnd, "c-nnd"]]) {
+    try { f(T); } catch (err) { document.getElementById(id).textContent = "Plot failed: " + err.message; }
+  }
 }
 
 // ---------------------------------------------------------------- geology layer (KIGAM 1:250,000; loaded when first shown)
