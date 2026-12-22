@@ -7,7 +7,6 @@
 <meta name="description" content="Every earthquake in KMA's list since 2010, re-picked and re-located from the raw waveforms with an open pipeline, with its stations, picks, uncertainties and independent magnitudes. Updated hourly.">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="kq.js"></script>
 <style>
 :root {
   --bg: #ffffff; --fg: #1d2327; --muted: #5f6b73; --line: #dfe4e7; --panel: #f6f8f9;
@@ -398,7 +397,9 @@ function apply(fit) {
 }
 
 // ---------------------------------------------------------------- data files
-// The published site holds them encrypted (kq.js; the project's live/sitecrypt.py); served from web/ they are plain.
+// Plain files. From 2026-12-20 to 12-23 the site was password protected (kq.js + the project's live/sitecrypt.py ran
+// this page from an encrypted copy, with KQ defined); without KQ, keys a browser kept from then are useless: forget them.
+if (!window.KQ) { try { sessionStorage.removeItem("kq"); localStorage.removeItem("kq"); } catch (e) {} }
 const SEALED = !!(window.KQ && KQ.stored());
 async function getBytes(path, opts) {
   if (SEALED) return KQ.get(path, opts);
