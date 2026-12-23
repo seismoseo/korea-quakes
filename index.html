@@ -50,6 +50,10 @@ input[type=number] { width: 70px; }
 .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; border: 1px solid #333; }
 .legend .sq { border-radius: 0; background: transparent; border: 1.5px solid var(--kma); }
 .leaflet-popup-content { font-size: 13px; line-height: 1.45; }
+.provlabel { white-space: nowrap; transform: translate(-50%, -50%); font: italic 600 12px/1.1 system-ui, sans-serif;
+  color: #5b3716; text-shadow: 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff; pointer-events: none; }
+.legend i.pl { width: 18px; height: 0; margin: 0 5px 0 0; vertical-align: 3px; border: 0; border-radius: 0;
+  border-top: 2.4px solid #7a4a1f; }
 .basetoggle, .clstoggle, .fmtoggle { background: var(--bg); box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 .popball { vertical-align: middle; margin-right: 4px; }
 .fmrow { display: flex; gap: 14px; align-items: center; }
@@ -203,7 +207,9 @@ this page, down to each station's residual, is in the site's data files: one cat
 year (<code>data/catalog/YYYY.json</code>, also as CSV: <span id="csvlinks"></span>) and one file per event
 (<code>data/events/YYYY/&lt;id&gt;.json</code>).</p>
 <p>The geological map is KIGAM's 1:250,000 map, simplified to about 100&nbsp;m, with its units grouped by age and rock
-type; a unit's own name and age are shown on click.</p>
+type; a unit's own name and age are shown on click. The Provinces view draws generalized boundaries of the tectonic
+provinces (Gyeonggi and Yeongnam massifs, Imjingang and Okcheon belts, Gyeongsang and other basins); they are
+approximate and meant for orientation, not for judging on which side of a boundary an event lies.</p>
 <h2>Why</h2>
 <p>KMA's list gives epicentres to 0.01&deg; (about 1&nbsp;km) and depths in whole kilometres, without the stations,
 picks or uncertainties behind them. Here each location can be checked: which stations recorded the event, how well
@@ -355,14 +361,15 @@ function toObj(fields, r) { const o = {}; fields.forEach((f, i) => o[f] = r[i]);
 
 // ---------------------------------------------------------------- filters (kept in the address: shareable)
 const DEFAULTS = {period: "30d", from: "", to: "", mtype: "m", mmin: "", mmax: "", dmin: "", dmax: "", fail: false,
-                  eh: "", geo: false, nnd: "", fm: false, fmo: false};
-const BOOLS = ["fail", "geo", "fm", "fmo"];
+                  eh: "", geo: false, prov: false, nnd: "", fm: false, fmo: false};
+const BOOLS = ["fail", "geo", "prov", "fm", "fmo"];
 const F = {...DEFAULTS};
 function readHash() {
   const h = new URLSearchParams(location.hash.slice(1));
   for (const k of Object.keys(F)) if (h.has(k)) F[k] = BOOLS.includes(k) ? h.get(k) === "1" : h.get(k);
   if (h.get("poor") === "1" && !h.has("eh")) F.eh = "5";              // links made before 2026-12-20 (poor=1)
   if (h.get("poor") === "0") F.eh = "";
+  if (F.geo && F.prov) F.prov = false;                                // one base layer at a time
 }
 function writeHash() {
   const h = new URLSearchParams();
@@ -932,9 +939,10 @@ geoLegend.onAdd = () => {
 const baseToggle = L.control({position: "topright"});
 baseToggle.onAdd = () => {
   const d = L.DomUtil.create("div", "seg basetoggle");
-  d.innerHTML = '<button data-g="0">Map</button><button data-g="1">Geology</button>';
+  d.innerHTML = '<button data-g="0">Map</button><button data-g="1">Geology</button><button data-g="2">Provinces</button>';
   L.DomEvent.disableClickPropagation(d);
-  d.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { F.geo = b.dataset.g === "1"; writeHash(); showGeology(); }));
+  d.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    F.geo = b.dataset.g === "1"; F.prov = b.dataset.g === "2"; writeHash(); showGeology(); showProvinces(); }));
   return d; };
 baseToggle.addTo(map);
 const clsToggle = L.control({position: "topright"});
@@ -971,16 +979,54 @@ async function loadGeology() {
   return {litho, faults, legend: leg, color};
 }
 async function showGeology() {
-  document.querySelectorAll(".basetoggle button").forEach(b => b.classList.toggle("on", (b.dataset.g === "1") === F.geo));
+  syncBase();
   if (F.geo && !GEO) {
     try { GEO = await (GEO_LOADING ||= loadGeology()); }
     catch (err) { GEO_LOADING = null; F.geo = false; writeHash(); showGeology(); alert("Could not load the geological map."); return; }
   }
   if (!GEO) return;
   const on = map.hasLayer(GEO.litho);
-  if (F.geo && !on) { GEO.litho.addTo(map); GEO.faults.addTo(map); geoLegend.addTo(map); osm.setOpacity(0.35); }
-  if (!F.geo && on) { map.removeLayer(GEO.litho); map.removeLayer(GEO.faults); geoLegend.remove(); osm.setOpacity(1); }
+  if (F.geo && !on) { GEO.litho.addTo(map); GEO.faults.addTo(map); geoLegend.addTo(map); }
+  if (!F.geo && on) { map.removeLayer(GEO.litho); map.removeLayer(GEO.faults); geoLegend.remove(); }
+  baseOpacity();
   if (F.geo !== on && EV.length) draw();               // thicker earthquake outlines over the geology
+}
+function syncBase() {
+  document.querySelectorAll(".basetoggle button").forEach(b => b.classList.toggle("on",
+    b.dataset.g === (F.geo ? "1" : F.prov ? "2" : "0")));
+}
+const baseOpacity = () => osm.setOpacity(GEO && map.hasLayer(GEO.litho) ? 0.35 : PROV && map.hasLayer(PROV.group) ? 0.6 : 1);
+// ---------------------------------------------------------------- tectonic provinces (generalized boundaries; lines + names)
+map.createPane("provinces").style.zIndex = 360;
+let PROV = null, PROV_LOADING = null;
+const provLegend = L.control({position: "bottomleft"});
+provLegend.onAdd = () => { const d = L.DomUtil.create("div", "legend");
+  d.innerHTML = '<b>Tectonic provinces</b><br><i class="pl"></i>Boundary (generalized)'
+    + '<br><span class="muted">Approximate; for orientation</span>';
+  return d; };
+async function loadProvinces() {
+  const P = await fetch("geology/provinces.json").then(r => r.json());
+  const group = L.layerGroup(), rend = L.svg({pane: "provinces"});
+  for (const l of P.lines) {
+    L.polyline(l.latlon, {pane: "provinces", renderer: rend, interactive: false, color: "#ffffff", weight: 5, opacity: 0.8}).addTo(group);
+    L.polyline(l.latlon, {pane: "provinces", renderer: rend, interactive: false, color: "#7a4a1f", weight: 2.4, opacity: 1}).addTo(group);
+  }
+  for (const b of P.labels)
+    L.marker([b.lat, b.lon], {pane: "provinces", interactive: false, keyboard: false,
+      icon: L.divIcon({className: "", html: `<div class="provlabel">${esc(b.name)}</div>`, iconSize: null})}).addTo(group);
+  return {group};
+}
+async function showProvinces() {
+  syncBase();
+  if (F.prov && !PROV) {
+    try { PROV = await (PROV_LOADING ||= loadProvinces()); }
+    catch (err) { PROV_LOADING = null; F.prov = false; writeHash(); showProvinces(); alert("Could not load the province map."); return; }
+  }
+  if (!PROV) return;
+  const on = map.hasLayer(PROV.group);
+  if (F.prov && !on) { PROV.group.addTo(map); provLegend.addTo(map); }
+  if (!F.prov && on) { map.removeLayer(PROV.group); provLegend.remove(); }
+  baseOpacity();
 }
 // The earthquakes' canvas lies above the geology, so a click on a unit is found here: the polygon containing the point.
 function inRings(ll, latlngs) {                       // even-odd rule over all rings (holes and multi-parts included)
@@ -1011,13 +1057,13 @@ for (const k of ["from", "to", "mtype", "mmin", "mmax", "dmin", "dmax", "eh"])
 document.getElementById("showfail").addEventListener("change", ev => { F.fail = ev.target.checked; apply(false); });
 document.getElementById("fmonly").addEventListener("change", ev => { F.fmo = ev.target.checked; apply(false); });
 document.getElementById("reset").addEventListener("click", () => {
-  const geo = F.geo, nnd = F.nnd, fm = F.fm; Object.assign(F, DEFAULTS); F.geo = geo; F.nnd = nnd; F.fm = fm;
+  const geo = F.geo, prov = F.prov, nnd = F.nnd, fm = F.fm; Object.assign(F, DEFAULTS); F.geo = geo; F.prov = prov; F.nnd = nnd; F.fm = fm;
   syncControls(); apply(true); });
 document.getElementById("more").addEventListener("click", () => table(false));
 document.querySelector("#evtable tbody").addEventListener("click", ev => {
   const tr = ev.target.closest("tr"); if (tr) showDetail(tr.dataset.id, true); });
 
-readHash(); syncControls(); showGeology(); showClass(); showFm();
+readHash(); syncControls(); showGeology(); showProvinces(); showClass(); showFm();
 // The catalog is read at start and read again whenever new data have been published (checked every 10 minutes);
 // the map, the list, the statistics and the nearest-neighbour classes are then all recomputed from it.
 async function loadCatalog(first) {
