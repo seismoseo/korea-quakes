@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Korean earthquakes, located independently</title>
-<meta name="description" content="Every earthquake in KMA's list since 2010, re-picked and re-located from the raw waveforms with an open pipeline, with its stations, picks, uncertainties and independent magnitudes. Updated hourly.">
+<meta name="description" content="Every earthquake in KMA's list since 2010, re-picked and re-located from the raw waveforms with an open pipeline, with its stations, picks, uncertainties, independent magnitudes and first-motion focal mechanisms. Updated hourly.">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
@@ -50,7 +50,11 @@ input[type=number] { width: 70px; }
 .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; border: 1px solid #333; }
 .legend .sq { border-radius: 0; background: transparent; border: 1.5px solid var(--kma); }
 .leaflet-popup-content { font-size: 13px; line-height: 1.45; }
-.basetoggle, .clstoggle { background: var(--bg); box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.basetoggle, .clstoggle, .fmtoggle { background: var(--bg); box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.popball { vertical-align: middle; margin-right: 4px; }
+.fmrow { display: flex; gap: 14px; align-items: center; }
+.cmp .fmbox { grid-column: 1 / -1; }
+.fmrow canvas { flex: none; }
 .legend i.ring { background: #c9ced2; border: 2.4px solid #1d2327; }
 .geolegend { max-height: 46vh; overflow-y: auto; max-width: 270px; }
 .geolegend summary { cursor: pointer; }
@@ -99,7 +103,7 @@ footer { color: var(--muted); font-size: 13px; padding: 24px 0 40px; border-top:
   <p class="lede">Every earthquake in the Korea Meteorological Administration's list since 2010, re-picked and
   re-located from the raw waveforms with an open pipeline. Each location comes with its stations, picks, residuals
   and a 95&nbsp;% uncertainty, next to KMA's own location, and, where the records allow, an independent local
-  magnitude (ML) and moment magnitude (Mw). New events are added every hour.</p>
+  magnitude (ML), moment magnitude (Mw) and first-motion focal mechanism. New events are added every hour.</p>
 </header>
 
 <div class="filters" role="group" aria-label="Filters">
@@ -125,6 +129,7 @@ footer { color: var(--muted); font-size: 13px; padding: 24px 0 40px; border-top:
   <div class="fgroup"><span>95&nbsp;% ellipse (km)</span>
     <div class="row"><input type="number" id="eh" step="1" min="0" placeholder="max" aria-label="Largest 95 % ellipse, semi-major axis (km)"></div>
   </div>
+  <label class="check"><input type="checkbox" id="fmonly"> With a mechanism only</label>
   <label class="check"><input type="checkbox" id="showfail"> Show events we could not locate</label>
   <button class="reset" id="reset">Reset</button>
 </div>
@@ -182,6 +187,14 @@ class="nnd-eta0">…</span>, where a two-Gaussian mixture of log<sub>10</sub>&nb
   NECIS's current responses for all KS stations, refreshed weekly, then older station metadata). Each is shown only at
   the study's quality grades A or B, with its grade and a 95&nbsp;% interval from resampling stations; small events
   often have no grade-A or -B Mw (no low-frequency plateau above the noise), and then the reason is given.</li>
+  <li><b>Focal mechanisms.</b> SKHASH (Skoumal, Hardebeck &amp; Shearer, 2024, <i>Seismological Research Letters</i>;
+  the HASH method of Hardebeck &amp; Shearer, 2002) on the P first-motion polarities that PhaseNet+ gives with its P
+  picks (|polarity|&nbsp;&ge;&nbsp;0.3, at least 8 stations within 120&nbsp;km), at our location and in the same 1-D
+  model; polarities only, no amplitude ratios. A mechanism is shown only at SKHASH quality A or B: solution probability
+  at least 80 or 60&nbsp;%, mean nodal-plane uncertainty at most 25&deg; or 35&deg;, polarity misfit at most 15 or
+  20&nbsp;%, station distribution ratio at least 0.5 or 0.4, azimuthal gap at most 90&deg; and take-off gap at most
+  60&deg;. The map's Mechanisms switch draws them as beachballs (lower hemisphere, compressional quadrants in the depth
+  colour); the event's details show the polarities.</li>
 </ol>
 <p>All steps run in <a href="https://github.com/seismoseo/PocketQuake">PocketQuake</a> (open source). Every number on
 this page, down to each station's residual, is in the site's data files: one catalog file per
@@ -201,6 +214,9 @@ each arrival fits, and how large the uncertainty is.</p>
   well constrained (large azimuthal gap).</li>
   <li>For very shallow events recorded only at distance, the 95&nbsp;% depth interval overstates the uncertainty.</li>
   <li>A station whose response or coordinates cannot be matched is left out of the magnitudes.</li>
+  <li>Mechanisms rest on automatic polarities, which are wrong more often at distant stations and on accelerometers.
+  Quality A or B says the solution is stable against such errors, not that it is right. First motions cannot tell
+  which of the two nodal planes is the fault.</li>
 </ul>
 </section>
 
@@ -241,6 +257,67 @@ function ellipse(lat, lon, a, b, azDeg, n = 40) {
   }
   return pts;
 }
+// ---------------------------------------------------------------- focal mechanisms (ours: SKHASH; shown at quality A and B)
+const hasFm = e => e.fms !== null && e.fms !== undefined;
+function fmAxes(s, d, r) {                // fault normal and slip (Aki & Richards; x north, y east, z down)
+  [s, d, r] = [s, d, r].map(x => x * Math.PI / 180);
+  return {n: [-Math.sin(d) * Math.sin(s), Math.sin(d) * Math.cos(s), -Math.cos(d)],
+          u: [Math.cos(r) * Math.cos(s) + Math.cos(d) * Math.sin(r) * Math.sin(s),
+              Math.cos(r) * Math.sin(s) - Math.cos(d) * Math.sin(r) * Math.cos(s), -Math.sin(r) * Math.sin(d)]};
+}
+// A lower-hemisphere equal-area ball of px CSS pixels: compressional quadrants in `fill`, white elsewhere; `planes`:
+// [[strike, dip], ...] drawn as lines; `pol`: P polarities [station, polarity, azimuth, take-off from up], up filled
+// and down open, size by |polarity|.
+function ballCanvas(s, d, r, px, fill, planes, pol) {
+  const k = Math.min(window.devicePixelRatio || 1, 2), W = Math.round(px * k), c = document.createElement("canvas");
+  c.width = c.height = W; c.style.width = c.style.height = px + "px";
+  const ctx = c.getContext("2d"), h = W / 2, R = h - k, {n, u} = fmAxes(s, d, r), img = ctx.createImageData(W, W);
+  const rgb = [1, 3, 5].map(i => parseInt(fill.slice(i, i + 2), 16));
+  for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
+    const X = (i + 0.5 - h) / R, Y = (h - j - 0.5) / R, rr = X * X + Y * Y;
+    if (rr > 1) continue;
+    const inc = 2 * Math.asin(Math.sqrt(rr) / Math.SQRT2), az = Math.atan2(X, Y);
+    const g = [Math.sin(inc) * Math.cos(az), Math.sin(inc) * Math.sin(az), Math.cos(inc)];
+    const comp = (n[0] * g[0] + n[1] * g[1] + n[2] * g[2]) * (u[0] * g[0] + u[1] * g[1] + u[2] * g[2]) > 0;
+    const o = 4 * (j * W + i);
+    for (let m = 0; m < 3; m++) img.data[o + m] = comp ? rgb[m] : 255;
+    img.data[o + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const xy = g => { const inc = Math.acos(Math.min(1, g[2])), az = Math.atan2(g[1], g[0]), q = Math.SQRT2 * Math.sin(inc / 2) * R;
+                    return [h + q * Math.sin(az), h - q * Math.cos(az)]; };
+  ctx.strokeStyle = "#1d2327"; ctx.fillStyle = "#1d2327";
+  for (const [ps, pd] of planes || []) {
+    const a = ps * Math.PI / 180, b = pd * Math.PI / 180;
+    const st = [Math.cos(a), Math.sin(a), 0], dn = [-Math.sin(a) * Math.cos(b), Math.cos(a) * Math.cos(b), Math.sin(b)];
+    ctx.lineWidth = k; ctx.beginPath();
+    for (let t = 0; t <= 180; t += 2) {
+      const th = t * Math.PI / 180, [x, y] = xy([0, 1, 2].map(i => Math.cos(th) * st[i] + Math.sin(th) * dn[i]));
+      t ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+  }
+  for (const [, p, az, tk] of pol || []) {
+    const A = az * Math.PI / 180, T = tk * Math.PI / 180;
+    let g = [Math.sin(T) * Math.cos(A), Math.sin(T) * Math.sin(A), -Math.cos(T)];
+    if (g[2] < 0) g = g.map(v => -v);                  // up-going ray: its antipode on the lower hemisphere
+    const [x, y] = xy(g), rad = (1.6 + 1.6 * Math.min(1, Math.max(0, (Math.abs(p) - 0.3) / 0.7))) * k;
+    ctx.beginPath(); ctx.arc(x, y, rad, 0, 2 * Math.PI);
+    if (p > 0) ctx.fill(); else { ctx.save(); ctx.fillStyle = "#ffffff"; ctx.fill(); ctx.restore(); ctx.lineWidth = 0.8 * k; ctx.stroke(); }
+  }
+  ctx.lineWidth = (px > 40 ? 1.2 : 1) * k; ctx.beginPath(); ctx.arc(h, h, R, 0, 2 * Math.PI); ctx.stroke();
+  return c;
+}
+const FM_URLS = new Map();
+function fmURL(e, px, planes) {                          // cached image of an event's ball in its depth colour
+  const fill = depthColor(e.dep), key = [e.fms, e.fmd, e.fmr, px, fill, !!planes].join();
+  if (!FM_URLS.has(key)) FM_URLS.set(key, ballCanvas(e.fms, e.fmd, e.fmr, px, fill, planes ? [[e.fms, e.fmd]].concat([auxPlane(e.fms, e.fmd, e.fmr)]) : null).toDataURL());
+  return FM_URLS.get(key);
+}
+function auxPlane(s, d, r) {                             // strike and dip of the auxiliary plane
+  const {u} = fmAxes(s, d, r); let nn = u; if (nn[2] > 0) nn = nn.map(v => -v);
+  return [((Math.atan2(-nn[0], nn[1]) * 180 / Math.PI) % 360 + 360) % 360, Math.acos(-nn[2]) * 180 / Math.PI];
+}
 function median(a) { const s = a.filter(x => x !== null && x !== undefined).map(Number).sort((x, y) => x - y);
   return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; }
 
@@ -264,8 +341,8 @@ function toObj(fields, r) { const o = {}; fields.forEach((f, i) => o[f] = r[i]);
 
 // ---------------------------------------------------------------- filters (kept in the address: shareable)
 const DEFAULTS = {period: "30d", from: "", to: "", mtype: "m", mmin: "", mmax: "", dmin: "", dmax: "", fail: false,
-                  eh: "", geo: false, nnd: ""};
-const BOOLS = ["fail", "geo"];
+                  eh: "", geo: false, nnd: "", fm: false, fmo: false};
+const BOOLS = ["fail", "geo", "fm", "fmo"];
 const F = {...DEFAULTS};
 function readHash() {
   const h = new URLSearchParams(location.hash.slice(1));
@@ -283,6 +360,7 @@ function syncControls() {
   document.getElementById("customdates").style.display = F.period === "custom" ? "" : "none";
   for (const k of ["from", "to", "mtype", "mmin", "mmax", "dmin", "dmax", "eh"]) document.getElementById(k).value = F[k];
   document.getElementById("showfail").checked = F.fail;
+  document.getElementById("fmonly").checked = F.fmo;
 }
 // With a limit set, a located event is shown when its 95 % ellipse is known and within it.
 function wellConstrained(e) {
@@ -291,6 +369,7 @@ function wellConstrained(e) {
 }
 function inFilter(e, now) {
   if (!e.ok && !F.fail) return false;
+  if (F.fmo && !hasFm(e)) return false;
   if (F.period === "custom") {
     if (F.from && e.ms + 9 * 3600e3 < Date.parse(F.from + "T00:00:00Z")) return false;
     if (F.to && e.ms + 9 * 3600e3 >= Date.parse(F.to + "T00:00:00Z") + 86400e3) return false;
@@ -314,6 +393,8 @@ function popupHtml(e) {
     + `<tr><td>KMA</td><td>${fmt(e.klat, 2)}, ${fmt(e.klon, 2)}, ${fmt(e.kdep, 0)} km</td></tr>`
     + `<tr><td>Shift</td><td>${fmt(e.shift, 2)} km</td></tr>`
     + `<tr><td>Magnitude</td><td>ML ${mag(e.ml, e.mlg)}, Mw ${mag(e.mw, e.mwg)} (KMA ML ${fmt(e.m)})</td></tr>`
+    + (hasFm(e) ? `<tr><td>Mechanism</td><td><img class="popball" src="${fmURL(e, 40, true)}" width="40" height="40" alt="">`
+                  + `${fmt(e.fms, 0)}/${fmt(e.fmd, 0)}/${fmt(e.fmr, 0)}, quality ${esc(e.fmq)}</td></tr>` : "")
     + `<tr><td>Data</td><td>${e.nsta} stations, ${e.np} P + ${e.ns} S picks</td></tr>`
     + `<tr><td>Clustering</td><td>${nndText(e)}</td></tr></table>`
     + `<a href="#" onclick="showDetail('${e.id}');return false;">Stations and residuals</a>`;
@@ -346,10 +427,16 @@ function draw() {
   const list = SHOWN.filter(onMap), detailed = list.length <= MAX_DETAILED; DRAWN = list.length;
   const order = list.slice().reverse();                      // oldest first; first events of clusters on top
   if (ringed) order.sort((a, b) => (nndClass(a) === "root") - (nndClass(b) === "root"));
-  const lg = document.getElementById("lg-cls"); if (lg) lg.innerHTML = ringed ? '<br><i class="ring"></i>First event of its cluster' : "";
+  const lg = document.getElementById("lg-cls"); if (lg) lg.innerHTML = (ringed ? '<br><i class="ring"></i>First event of its cluster' : "")
+    + (F.fm ? '<br><span class="muted">Beachballs: our mechanisms<br>(quality A, B; lower hemisphere)</span>' : "");
   order.forEach(e => {
     let m;
-    if (e.ok) {
+    if (e.ok && F.fm && hasFm(e)) {
+      if (detailed) drawExtra(e, extra);
+      const px = Math.max(18, Math.round(2 * (3 + 2.2 * Math.max(e.m || 0, 0)) + 6));
+      m = L.marker([e.lat, e.lon], {icon: L.icon({iconUrl: fmURL(e, px, false), iconSize: [px, px], iconAnchor: [px / 2, px / 2],
+                                                  popupAnchor: [0, -px / 2]}), keyboard: false});
+    } else if (e.ok) {
       if (detailed) drawExtra(e, extra);
       const ring = ringed && nndClass(e) === "root";
       m = L.circleMarker([e.lat, e.lon], {radius: 3 + 2.2 * Math.max(e.m || 0, 0), color: ring ? "#1d2327" : "#222",
@@ -385,6 +472,7 @@ function stats() {
     [loc.length ? fmt(median(loc.map(e => e.ea)), 2) + " km" : "–", "median 95 % ellipse (semi-major)"],
     [loc.length ? fmt(median(loc.map(e => e.d95)), 1) + " km" : "–", "median 95 % depth interval (±)"],
     [`${loc.filter(e => e.ml !== null).length} / ${loc.filter(e => e.mw !== null).length}`, "with ML / with Mw (grade A or B)"],
+    [`${loc.filter(hasFm).length}`, "with a mechanism (quality A or B)"],
   ];
   document.getElementById("stats").innerHTML = s.map(x => `<div class="stat"><b>${x[0]}</b><span>${x[1]}</span></div>`).join("");
 }
@@ -425,7 +513,8 @@ const CSV_COLS = [["event_id", e => e.id], ["kma_origin_utc", e => e.t], ["statu
   ["depth95_km", e => e.d95], ["ellipse95_major_km", e => e.ea], ["ellipse95_minor_km", e => e.eb], ["ellipse95_azimuth_deg", e => e.eaz],
   ["n_stations", e => e.nsta], ["n_p", e => e.np], ["n_s", e => e.ns], ["gap_deg", e => e.gap], ["rms_s", e => e.rms],
   ["nearest_station_km", e => e.near], ["shift_from_kma_km", e => e.shift], ["ml", e => e.ml], ["ml_grade", e => e.mlg],
-  ["mw", e => e.mw], ["mw_grade", e => e.mwg],
+  ["mw", e => e.mw], ["mw_grade", e => e.mwg], ["fm_strike", e => e.fms], ["fm_dip", e => e.fmd], ["fm_rake", e => e.fmr],
+  ["fm_quality", e => e.fmq],
   ["nnd_class", e => { const c = nndClass(e); return c === "trig" ? "triggered" : c ? "background" : null; }],
   ["nnd_parent_id", e => { const r = NNDRES && NNDRES.byId[e.id]; return r && r.parent; }],
   ["cluster_first_event_id", e => NNDRES && NNDRES.root[e.id]]];
@@ -472,8 +561,18 @@ async function showDetail(id, zoom) {
        : (d.magnitude_status ? `ML not determined: ${d.ml_n ?? 0} site${d.ml_n === 1 ? "" : "s"} at 10–100 km with S above 3 × the noise on both horizontals (3 needed)<br>` : `ML not yet computed<br>`))
     + (d.mw !== null && d.mw !== undefined ? `Mw ${fmt(d.mw, 2)} (95 %: ${fmt(d.mw_lo, 2)}–${fmt(d.mw_hi, 2)}), grade ${esc(d.mw_grade)}, ${d.mw_n} sites; M0 ${(+d.m0_Nm).toExponential(2)} N·m`
        : (d.magnitude_status ? `Mw not determined` + (d.mw_grade ? ` (grade ${esc(d.mw_grade)}: ${esc(reasonText(d.mw_reasons))})` : "") : `Mw not yet computed`))
-    + `<br>KMA ML ${fmt(d.kma_mag)}</div></div>`
+    + `<br>KMA ML ${fmt(d.kma_mag)}</div>`
+    + `<div class="fmbox"><h4>Focal mechanism (ours)</h4>` + (d.fm_strike !== null && d.fm_strike !== undefined
+       ? `<div class="fmrow"><span id="d-ball"></span><span>Nodal planes ${fmt(d.fm_strike, 0)}/${fmt(d.fm_dip, 0)}/${fmt(d.fm_rake, 0)} and `
+         + `${fmt(d.fm_aux[0], 0)}/${fmt(d.fm_aux[1], 0)}/${fmt(d.fm_aux[2], 0)} (strike/dip/rake)<br>Quality ${esc(d.fm_quality)}: `
+         + `${d.fm_n_pol} P polarities, misfit ${fmt(d.fm_misfit, 1)} %, nodal-plane uncertainty ${fmt(d.fm_plane_unc, 0)}°, `
+         + `probability ${fmt(d.fm_prob, 0)} %<br><span class="muted">Lower hemisphere; up first motions filled, down open.</span></span></div>`
+       : (d.fm_quality ? `Quality ${esc(d.fm_quality)}: not shown (only A and B are)` : d.fm_status ? `Not determined: ${esc(d.fm_status)}` : `Not yet computed`))
+    + `</div></div>`
     + `<p class="muted">Located by the ${esc(src)}.</p>`;
+  if (d.fm_strike !== null && d.fm_strike !== undefined)
+    document.getElementById("d-ball").appendChild(ballCanvas(d.fm_strike, d.fm_dip, d.fm_rake, 150, "#b9c0c4",
+      [[d.fm_strike, d.fm_dip], [d.fm_aux[0], d.fm_aux[1]]], d.fm_polarities));
   document.getElementById("d-ph").innerHTML = `<div class="tablewrap"><table class="ev"><thead><tr><th>Station</th><th>Channel</th><th>Phase</th><th>Distance (km)</th><th>Azimuth (°)</th>`
     + `<th>Residual (s)</th><th>Weight</th></tr></thead><tbody>${rows}</tbody></table></div>`
     + `<p class="muted">Residual = observed minus computed arrival time. Weight 0 (struck through): not used.</p>`;
@@ -831,6 +930,18 @@ clsToggle.onAdd = () => {
   d.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { F.nnd = b.dataset.c; writeHash(); showClass(); }));
   return d; };
 clsToggle.addTo(map);
+const fmToggle = L.control({position: "topright"});
+fmToggle.onAdd = () => {
+  const d = L.DomUtil.create("div", "seg fmtoggle");
+  d.innerHTML = '<button data-f="0">Dots</button><button data-f="1">Mechanisms</button>';
+  L.DomEvent.disableClickPropagation(d);
+  d.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { F.fm = b.dataset.f === "1"; writeHash(); showFm(); }));
+  return d; };
+fmToggle.addTo(map);
+function showFm() {
+  document.querySelectorAll(".fmtoggle button").forEach(b => b.classList.toggle("on", (b.dataset.f === "1") === F.fm));
+  if (EV.length) draw();
+}
 function showClass() {
   document.querySelectorAll(".clstoggle button").forEach(b => b.classList.toggle("on", b.dataset.c === F.nnd));
   if (EV.length) { draw(); stats(); }
@@ -883,14 +994,15 @@ document.querySelectorAll("#period button").forEach(b => b.addEventListener("cli
 for (const k of ["from", "to", "mtype", "mmin", "mmax", "dmin", "dmax", "eh"])
   document.getElementById(k).addEventListener("change", ev => { F[k] = ev.target.value; apply(k === "from" || k === "to"); });
 document.getElementById("showfail").addEventListener("change", ev => { F.fail = ev.target.checked; apply(false); });
+document.getElementById("fmonly").addEventListener("change", ev => { F.fmo = ev.target.checked; apply(false); });
 document.getElementById("reset").addEventListener("click", () => {
-  const geo = F.geo, nnd = F.nnd; Object.assign(F, DEFAULTS); F.geo = geo; F.nnd = nnd;
+  const geo = F.geo, nnd = F.nnd, fm = F.fm; Object.assign(F, DEFAULTS); F.geo = geo; F.nnd = nnd; F.fm = fm;
   syncControls(); apply(true); });
 document.getElementById("more").addEventListener("click", () => table(false));
 document.querySelector("#evtable tbody").addEventListener("click", ev => {
   const tr = ev.target.closest("tr"); if (tr) showDetail(tr.dataset.id, true); });
 
-readHash(); syncControls(); showGeology(); showClass();
+readHash(); syncControls(); showGeology(); showClass(); showFm();
 // The catalog is read at start and read again whenever new data have been published (checked every 10 minutes);
 // the map, the list, the statistics and the nearest-neighbour classes are then all recomputed from it.
 async function loadCatalog(first) {
