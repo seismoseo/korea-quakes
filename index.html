@@ -1068,7 +1068,7 @@ async function loadDD() {
   const n = document.getElementById("ddnote");
   if (n) n.textContent = `State (${kst(d.generated_utc.replace("Z", ""))} KST): ${d.relocated.toLocaleString("en-US")} events relocated in ${d.sets} sets; `
     + `${d.groups_done} of ${d.groups_total} groups run` + (d.waiting.length ? `; not run yet: ${d.waiting.map(w => `${w.name} (${w.n.toLocaleString("en-US")} events)`).join(", ")}` : "")
-    + ((d.failed || []).length ? `; relocation failed (events stay at their single-event location): ${d.failed.map(w => `${w.name} (${w.n.toLocaleString("en-US")} events)`).join(", ")}` : "") + ".";
+    + ((d.failed || []).length ? `; relocation failed in ${d.failed.length} group${d.failed.length === 1 ? "" : "s"} (${d.failed.reduce((t, w) => t + w.n, 0).toLocaleString("en-US")} events, which stay at their single-event location; the largest: ${d.failed.slice(0, 3).map(w => `${w.name}, ${w.n}`).join("; ")})` : "") + ".";
   if (EV.length && F.dd) apply(false);
 }
 function showFm() {
