@@ -522,6 +522,7 @@ function stats() {
     [loc.length ? fmt(median(loc.map(e => e.d95)), 1) + " km" : "–", "median 95 % depth interval (±)"],
     [`${loc.filter(e => e.ml !== null).length} / ${loc.filter(e => e.mw !== null).length}`, "with ML / with Mw (grade A or B)"],
     [`${loc.filter(hasFm).length}`, "with a mechanism (quality A or B)"],
+    ...(DD ? [[loc.length ? (n => `${n} (${fmt(100 * n / loc.length, 0)} %)`)(loc.filter(ddRow).length) : "–", "relocated, preliminary (share of located events)"]] : []),
   ];
   document.getElementById("stats").innerHTML = s.map(x => `<div class="stat"><b>${x[0]}</b><span>${x[1]}</span></div>`).join("");
 }
@@ -1069,7 +1070,7 @@ async function loadDD() {
   if (n) n.textContent = `State (${kst(d.generated_utc.replace("Z", ""))} KST): ${d.relocated.toLocaleString("en-US")} events relocated in ${d.sets} sets; `
     + `${d.groups_done} of ${d.groups_total} groups run` + (d.waiting.length ? `; not run yet: ${d.waiting.map(w => `${w.name} (${w.n.toLocaleString("en-US")} events)`).join(", ")}` : "")
     + ((d.failed || []).length ? `; relocation failed in ${d.failed.length} group${d.failed.length === 1 ? "" : "s"} (${d.failed.reduce((t, w) => t + w.n, 0).toLocaleString("en-US")} events, which stay at their single-event location; the largest: ${d.failed.slice(0, 3).map(w => `${w.name}, ${w.n}`).join("; ")})` : "") + ".";
-  if (EV.length && F.dd) apply(false);
+  if (EV.length) { if (F.dd) apply(false); else stats(); }   // the "relocated" count of the summary row follows the file
 }
 function showFm() {
   document.querySelectorAll(".fmtoggle button").forEach(b => b.classList.toggle("on", (b.dataset.f === "1") === F.fm));
